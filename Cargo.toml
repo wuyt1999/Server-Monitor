@@ -1,0 +1,10 @@
+[package]
+name = "server-monitor"
+version = "0.4.0"
+license = "MIT"
+edition = "2021"
+publish = false
+
+[dependencies]
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "process", "io-util", "time"] }

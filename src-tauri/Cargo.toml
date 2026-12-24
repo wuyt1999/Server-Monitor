@@ -1,0 +1,26 @@
+[package]
+name = "server-monitor-desktop"
+version = "0.4.0"
+license = "MIT"
+edition = "2021"
+publish = false
+
+[build-dependencies]
+tauri-build = "2"
+
+[dependencies]
+tauri = "2"
+tokio = { version = "1.48", features = ["sync", "time"] }
+serde_json = "1"
+serde = { version = "1", features = ["derive"] }
+tauri-plugin-single-instance = "2.4"
+rusqlite = {version = "0.32", features = ["bundled"]}
+server-monitor = { path = ".." }
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+
+[target.'cfg(windows)'.dependencies]
+windows = {version = "0.61", features = ["Data_Xml_Dom", "UI_Notifications", "Win32_System_WinRT"]}
+windows-registry = "0.6"
+windows-sys = { version = "0.60", features = ["Win32_Security", "Win32_System_Threading", "Win32_Media_Audio", "Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
