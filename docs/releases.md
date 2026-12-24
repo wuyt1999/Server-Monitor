@@ -25,14 +25,16 @@ GitHub 发布任务使用本次运行的 `GITHUB_TOKEN`，仅该任务申请 `co
 
 先更新两套 Cargo 清单、package.json、Tauri 配置和各锁文件版本。在 CHANGELOG.md 新建以 `## 版本号` 开头的条目，首个空格之后允许添加状态或日期。该节正文将成为两个平台的发布说明。提交到 main 后等待检查通过。
 
-下面以 0.4.0 为例。**最后一条命令会触发正式发布**，日常构建请勿创建版本标签。
+发布电脑只需要 Git、两个平台的 SSH 写权限、PowerShell 和 Python 3.11+。从公开 GitHub 仓库使用 SSH 克隆，保留 origin 或 github 指向该仓库，另加 gitee 指向对应的 Gitee SSH 地址。脚本会拒绝禁用推送或地址不符的远端。换电脑无需复制 Gitee 令牌。
+
+先将同一提交同步到双方 main，等待 CI 通过，在干净的 main 上执行预检。第二条命令仅在确认正式发布后执行。
 
 ```powershell
-git status --short
-git tag -a v0.4.0 -m "Server Monitor 0.4.0"
-.\tools\sync.ps1 -Tag v0.4.0 -DryRun
-.\tools\sync.ps1 -Tag v0.4.0
+.\tools\publish.ps1 -Version 0.4.0 -DryRun
+.\tools\publish.ps1 -Version 0.4.0
 ```
+
+预检不创建标签。正式执行先推送 Gitee，再推送 GitHub 触发构建。如果仅 Gitee 成功，保留本地附注标签，在相同提交上重试。GitHub 已存在标签时脚本停止，请检查原 Actions 运行。
 
 确保工作区干净，标签指向已审查且位于 main 历史中的提交。两个仓库须有相同标签并指向相同提交。工作流只接受匹配项目版本的稳定标签。GitHub 上传成功后 Gitee 任务重新下载同一批文件，校验 SHA-256，再上传并逐个下载核验。同步时不会删除或覆盖已有附件。
 

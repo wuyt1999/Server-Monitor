@@ -37,7 +37,7 @@ class ReleaseTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.directory = Path(tmp.name)
         self.tag = "v1.2.3"
-        self.names = filenames(self.tag)
+        self.names = filenames(self.tag)[:-1]
         sums = []
         for name in self.names:
             data = name.encode()

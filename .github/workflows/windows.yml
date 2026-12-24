@@ -42,6 +42,8 @@ jobs:
           python tools/release.py check-tag "$env:GITHUB_REF_NAME"
           if ($LASTEXITCODE) { throw 'Version mismatch' }
           git merge-base --is-ancestor HEAD origin/main
+          if ($LASTEXITCODE) { throw 'Tag outside main history' }
+          python -m tools.gitee_release --check-tags "$env:GITHUB_REF_NAME"
       - name: Set up Rust and normalize source paths
         run: |
           rustup default stable-x86_64-pc-windows-msvc
@@ -131,6 +133,8 @@ jobs:
         run: |
           python3 tools/release.py verify "artifacts/$GITHUB_REF_NAME" "$GITHUB_REF_NAME"
           python3 tools/release.py notes "$GITHUB_REF_NAME" > notes.md
+      - name: Check matching tag commits
+        run: python3 -m tools.gitee_release --check-tags "$GITHUB_REF_NAME"
       - name: Publish a new GitHub release without replacing existing files
         env:
           GH_TOKEN: ${{ github.token }}

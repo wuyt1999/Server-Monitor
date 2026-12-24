@@ -10,6 +10,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "release" / "packages"
 TAG = re.compile(r"v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)", re.ASCII)
+PRODUCT = "Server Monitor"
 SUMS = "SHA256SUMS.txt"
 
 
@@ -19,7 +20,7 @@ def filenames(tag):
     version = tag[1:]
     return (f"Server-Monitor-{version}-x64-setup.exe",
             f"Server-Monitor-{version}-x64-portable.zip",
-            f"Server-Monitor-CLI-{version}-x64.zip")
+            f"Server-Monitor-CLI-{version}-x64.zip", SUMS)
 
 
 def sha(data):
@@ -27,7 +28,7 @@ def sha(data):
 
 
 def verify(directory, tag):
-    names = filenames(tag)
+    *names, _ = filenames(tag)
     if {p.name for p in directory.iterdir()} != {*names, SUMS}:
         raise ValueError("Missing or unexpected release files")
     actual = []
@@ -41,7 +42,7 @@ def verify(directory, tag):
 
 
 def package(tag):
-    setup, portable, cli = filenames(tag)
+    setup, portable, cli, _ = filenames(tag)
     desktop = ROOT / "src-tauri/target/release"
     installer = desktop / "bundle/nsis" / f"Server Monitor_{tag[1:]}_x64-setup.exe"
     OUT.parent.mkdir(exist_ok=True)
@@ -61,12 +62,12 @@ def package(tag):
                     raise ValueError(f"Invalid binary archive: {name}")
         if not (stage / setup).read_bytes().startswith(b"MZ"):
             raise ValueError("Invalid Windows installer")
-        sums = "".join(f"{sha((stage / n).read_bytes())}  {n}\n" for n in filenames(tag))
+        sums = "".join(f"{sha((stage / n).read_bytes())}  {n}\n" for n in filenames(tag)[:-1])
         (stage / SUMS).write_bytes(sums.encode("ascii"))
         verify(stage, tag)
         target = OUT / tag
         target.mkdir(parents=True, exist_ok=True)
-        for name in (*filenames(tag), SUMS):
+        for name in filenames(tag):
             (stage / name).replace(target / name)
         verify(target, tag)
         print(target)
