@@ -49,4 +49,30 @@ top、ps 和采集器依赖同一内核，pmon 和 NVML 依赖同一 NVIDIA 驱�
 
 第二轮 30 帧中 1 帧出现未能确认 UID 的 CPU 增量，保留在 <unknown> 中。可能原因包括在读取状态前进程已退出，实际原因未确定。未发现 GPU 归属、显存或驱动告警。第一轮 60.163 秒，平均采集耗时 121.14 ms、整机 CPU 0.02317%、峰值 RSS 24.0 MiB、载荷 4.288 KiB/s，有 1 帧告警，当时未记录分类。
 
-以上为远端 Python 采集进程自身的测量，不含 SSH 服务端、Windows 客户端、驱动后台开销或其他进程。载荷统计不包括网络协议开销。复测命令和指标定义见 [README](../README.md)。
+以上为远端 Python 采集进程自身的测量，不含 SSH 服务端、Windows 客户端、驱动后台开销或其他进程。载荷统计不包括网络协议开销。
+
+
+## 命令行采集与复测
+
+在 Windows 项目根目录运行以下命令，将 `my-server` 换成已验证的 SSH 别名。
+
+```powershell
+cargo build --release --locked
+.\target\release\server-monitor.exe my-server --interval 2 --count 10
+```
+
+- `CORES` 是用户消耗的逻辑核心数，`HOST %` 是它占整机逻辑核心总数的百分比。
+- `GPU4:85%` 表示整卡忙碌率。用户行中的 `4:512.0[82,30]` 表示 GPU 4 上占用 512 MiB，两个进程的 SM 活跃度分别为 82% 和 30%，不能相加。
+- `VRAM MiB` 只统计能归属到进程的显存，同一卡上的同一 PID 只计一次。`partial` 表示数据不完整，`N/A` 表示没有可用采样。
+- `--json` 每行输出一帧。公开前请移除用户名、PID 和设备 UUID。
+
+### 对照验证与开销
+
+在 PowerShell 7 中分别运行以下命令。第一条使用远端的 `top`、`ps` 和 `nvidia-smi pmon` 交叉验证数据，第二条测量常规采集开销。对照工具本身会消耗资源，因此两项测试分开进行。
+
+```powershell
+.\target\release\server-monitor.exe my-server --interval 2 --count 15 --verify --json | python tools/compare.py
+.\target\release\server-monitor.exe my-server --interval 2 --count 30 --json | python tools/measure.py
+```
+
+验证间隔至少为 2 秒。CPU 对照取 `top` 第二帧，按有效 UID 匹配用户，误差摘要只计入任一来源平均用量至少 0.1 核的可确认用户。GPU 对照按卡号和 PID 匹配。两次采样间结束的短任务可能漏计，权限限制也会影响归属结果。数据适合观察趋势，不宜用于计费。

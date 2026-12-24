@@ -18,6 +18,17 @@ npm run tauri -- dev
 - `src/` 是 CLI 与桌面端共用的 SSH 会话实现。
 - `collectors/linux/` 是随 Rust 一起编译的 Python 脚本。改动后请重编译。
 
+## 本地构建
+
+安装依赖后运行 `.\tools\update-desktop.ps1`，可编译桌面版并重启本地实例。只构建不重启时使用以下命令。
+
+```powershell
+npm run build
+cargo build --manifest-path src-tauri/Cargo.toml --release --features custom-protocol --locked
+```
+
+桌面版支持 `--host my-server`、`--quit` 和 `--restart`，三个参数分别使用。命令行采集器的构建、运行和指标说明见[采集验证](docs/validation.md)。
+
 ## 验证
 
 ```powershell

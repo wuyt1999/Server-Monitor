@@ -10,6 +10,13 @@ __pycache__/
 /test-results/
 /playwright-report/
 /release/
+/artifacts/
+/coverage/
+/Server-Monitor-*.zip
+/SHA256SUMS.txt
+.ssh/
+*.ppk
+*.msi
 /.local-*.log
 .env
 .env.*
