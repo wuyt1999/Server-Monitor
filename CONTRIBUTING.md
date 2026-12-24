@@ -52,6 +52,6 @@ git remote set-url --add --push origin git@gitee.com:wuyt1999/Server-Monitor.git
 git branch --set-upstream-to=origin/main main
 ```
 
-日常在 `main` 上通过 `git pull --ff-only` 获取主仓库更新。提交后运行 `.\tools\sync.ps1`，预检两个目标、推送本地 main 并逐一核对远程提交。可加 `-DryRun` 只预检。发布时可用 `-Tag v0.4.0` 同步一个已存在且指向 main 历史的版本标签。脚本不会创建标签或 Release。
+日常在 `main` 上通过 `git pull --ff-only` 获取主仓库更新。提交后运行 `.\tools\sync.ps1`，预检两个目标、推送本地 main 并逐一核对远程提交。可加 `-DryRun` 只预检。发布时可用 `-Tag v0.4.0` 同步一个已存在且指向 main 历史的版本标签。脚本不会自行创建标签。推送正式标签将触发 GitHub Actions 自动发布，详见[发布指南](docs/releases.md)。
 
 普通 `git push` 也会推到两边，但不会执行脚本的预检和核验。直接在网站上合并的改动需要先拉到本地再同步。两个平台无法一次性原子更新，出现部分成功时，先检查两边的提交，整合分叉后重试，避免强推。

@@ -1,5 +1,7 @@
 # Server Monitor
 
+[![Windows CI](https://github.com/wuyt1999/Server-Monitor/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/wuyt1999/Server-Monitor/actions/workflows/windows.yml) · [自动构建与双平台发布](docs/releases.md)
+
 简体中文 · [English](README_EN.md) · [更新日志](CHANGELOG.md) · [MIT 许可证](LICENSE) · [GitHub](https://github.com/wuyt1999/Server-Monitor) · [Gitee](https://gitee.com/wuyt1999/Server-Monitor)
 
 **在 Windows 上通过 SSH 监控多台 Linux 服务器。** 一屏查看哪些 GPU 还有足够显存、当前由哪些用户占用，以及任务结束后何时可以接手。服务器无需安装常驻服务。

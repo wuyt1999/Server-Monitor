@@ -1,5 +1,7 @@
 # Server Monitor
 
+[![Windows CI](https://github.com/wuyt1999/Server-Monitor/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/wuyt1999/Server-Monitor/actions/workflows/windows.yml) · [CI and releases](docs/releases.md)
+
 [简体中文](README.md) · English · [Changelog](CHANGELOG.md) · [MIT](LICENSE) · [GitHub](https://github.com/wuyt1999/Server-Monitor) · [Gitee](https://gitee.com/wuyt1999/Server-Monitor)
 
 Monitor CPU, memory, NVIDIA GPUs and per-user activity across Linux servers from Windows. Find a free GPU, see who is using it and get a notification when a running job releases it. The collector runs over SSH without installing a remote service.

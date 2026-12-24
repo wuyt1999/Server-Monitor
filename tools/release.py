@@ -87,11 +87,12 @@ if __name__ == "__main__":
         if args != [version()]:
             sys.exit("Tag does not match project version")
         changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf8")
-        section = next((s for s in re.split(r"(?m)^## ", changelog)
-                        if s.split(" ", 1)[0].splitlines()[0] == args[0][1:]), None)
-        if not section:
-            sys.exit("Missing changelog entry")
-        print(section.partition("\n")[2].strip())
+        sections = re.split(r"(?m)^## ", changelog)[1:]
+        version_header = re.compile(re.escape(args[0][1:]) + r"(?:\s|$)")
+        entries = [s.partition("\n")[2].strip() for s in sections if version_header.match(s)]
+        if len(entries) != 1 or not entries[0]:
+            sys.exit("Expected one non-empty changelog entry for this version")
+        print(entries[0])
         print("\n### 下载\n\nWindows x64 安装版选 setup.exe，便携版选 portable.zip，命令行版选 CLI 压缩包。")
         print("文件未签名。下载后可用 Get-FileHash 核对 SHA256SUMS.txt。")
     elif command == "check-tag":
