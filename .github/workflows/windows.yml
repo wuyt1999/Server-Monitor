@@ -1,0 +1,148 @@
+name: Windows CI and releases
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      mirror_tag:
+        description: 'Existing GitHub release to copy to Gitee (vX.Y.Z). Leave blank to test and package only.'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: ${{ !inputs.mirror_tag }}
+    runs-on: windows-2022
+    timeout-minutes: 45
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.13'
+      - name: Validate stable tag and main ancestry
+        if: github.ref_type == 'tag'
+        run: |
+          python tools/release.py check-tag "$env:GITHUB_REF_NAME"
+          if ($LASTEXITCODE) { throw 'Version mismatch' }
+          git merge-base --is-ancestor HEAD origin/main
+      - name: Set up Rust and normalize source paths
+        run: |
+          rustup default stable-x86_64-pc-windows-msvc
+          if ($LASTEXITCODE) { throw 'Rust unavailable' }
+          rustup component add rustfmt clippy
+          if ($LASTEXITCODE) { throw 'Missing Rust components' }
+          rustc -Vv
+          $flags = foreach ($p in @($env:USERPROFILE, $env:GITHUB_WORKSPACE, $env:CARGO_HOME, $env:RUSTUP_HOME)) {
+            if ($p) {
+              "--remap-path-prefix=$p=/src"
+              "--remap-path-prefix=$($p.Replace('\','/'))=/src"
+            }
+          }
+          "CARGO_ENCODED_RUSTFLAGS=$($flags -join [char]31)" >> $env:GITHUB_ENV
+      - name: Install locked frontend dependencies
+        run: npm ci
+      - name: Frontend and version tests
+        run: npm test
+      - name: Collector and distribution tests
+        run: python -B -m unittest discover -s tests -v
+      - name: Headless UI tests with simulated servers
+        run: npm run test:ui
+      - name: Compile frontend
+        run: npm run build
+      - name: Format, lint, test and compile CLI and desktop
+        run: |
+          foreach ($manifest in 'Cargo.toml', 'src-tauri/Cargo.toml') {
+            $opts = @('--manifest-path', $manifest, '--release', '--locked')
+            if ($manifest -ne 'Cargo.toml') { $opts += @('--features','custom-protocol') }
+            cargo fmt --manifest-path $manifest --check
+            if ($LASTEXITCODE) { throw "Formatting failed for $manifest" }
+            cargo clippy @opts --all-targets -- -D warnings
+            if ($LASTEXITCODE) { throw "Clippy failed for $manifest" }
+            cargo test @opts
+            if ($LASTEXITCODE) { throw "Tests failed for $manifest" }
+            cargo build @opts
+            if ($LASTEXITCODE) { throw "Build failed for $manifest" }
+          }
+      - name: Build NSIS installer
+        run: npm run tauri -- bundle --ci --bundles nsis --features custom-protocol
+      - name: Assemble portable and CLI archives and verify SHA-256
+        run: python tools/release.py package
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: windows-x64
+          path: release/packages/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+  publish:
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.repository == 'wuyt1999/Server-Monitor'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: windows-x64
+          path: artifacts
+      - name: Verify artifacts and prepare release notes
+        run: |
+          python3 tools/release.py verify "artifacts/$GITHUB_REF_NAME" "$GITHUB_REF_NAME"
+          python3 tools/release.py notes "$GITHUB_REF_NAME" > notes.md
+      - name: Publish a new GitHub release without replacing existing files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "artifacts/$GITHUB_REF_NAME/"* \
+            --verify-tag --title "Server Monitor $GITHUB_REF_NAME" --notes-file notes.md
+
+  mirror:
+    needs: publish
+    if: >-
+      always() && !cancelled() && github.repository == 'wuyt1999/Server-Monitor' &&
+      (needs.publish.result == 'success' ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mirror_tag != ''))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency: gitee-${{ inputs.mirror_tag || github.ref_name }}
+    env:
+      TAG: ${{ inputs.mirror_tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Download canonical public GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          gh release view "$TAG" --json isDraft,isPrerelease,body > metadata.json
+          jq -er 'select(.isDraft == false and .isPrerelease == false) | .body' metadata.json > notes.md
+          gh release download "$TAG" --dir assets
+          python3 tools/release.py verify assets "$TAG"
+      - name: Verify tags and copy attachments to Gitee
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+        run: python3 -m tools.gitee_release "$TAG" assets notes.md
