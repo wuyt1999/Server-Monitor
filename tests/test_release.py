@@ -47,7 +47,7 @@ class ReleaseTests(unittest.TestCase):
         self.api = FakeGitee()
 
     def sync(self):
-        gitee.mirror(self.api, self.tag, "abc", "Release notes", self.directory)
+        gitee.mirror(self.api, self.tag, "abc", "Release notes", self.directory, workers=1)
 
     def test_tags(self):
         for tag in ("v1.0", "1.2.3", "v0.4.0-rc1", "../v0.4.0", "v01.2.3"):
