@@ -271,17 +271,22 @@ async fn disconnect(
     }
     Ok(())
 }
+fn restore_main(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        // Pair Tauri hide() with show() so Tao's visibility flag stays in sync.
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
 fn main() {
     let context = tauri::generate_context!();
     #[cfg(windows)]
     control::dispatch(&context.config().identifier);
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.show();
-                let _ = window.unminimize();
-                let _ = window.set_focus();
-            }
+            restore_main(app);
         }))
         .manage(Mutex::new(Jobs::default()))
         .manage(notifications::Popups::default())

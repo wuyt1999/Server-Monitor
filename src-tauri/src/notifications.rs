@@ -1,4 +1,4 @@
-use crate::{clock, Db, Settings};
+use crate::{clock, restore_main, Db, Settings};
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 use std::{collections::VecDeque, sync::Mutex};
@@ -78,14 +78,6 @@ pub fn clear_notifications(db: State<Db>, through: i64) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-fn restore(app: &AppHandle) {
-    if let Some(main) = app.get_webview_window("main") {
-        let _ = main.show();
-        let _ = main.unminimize();
-        let _ = main.set_focus();
-    }
-}
-
 fn xml(title: &str, body: &str) -> String {
     let escape = |s: &str| {
         s.replace('&', "&amp;")
@@ -133,7 +125,7 @@ fn toast(app: &AppHandle, title: &str, body: &str) -> Result<(), Failure> {
     let alert = ToastNotification::CreateToastNotification(&doc)?;
     let handle = app.clone();
     alert.Activated(&TypedEventHandler::new(move |_, _| {
-        restore(&handle);
+        restore_main(&handle);
         Ok(())
     }))?;
     notifier.Show(&alert)?;
@@ -205,7 +197,7 @@ pub async fn popup_next(
         return Err("窗口无效".into());
     }
     if open {
-        restore(window.app_handle());
+        restore_main(window.app_handle());
     }
     let mut queue = state.0.lock().unwrap();
     let item = queue.pop_front();
