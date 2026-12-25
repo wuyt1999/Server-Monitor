@@ -1,4 +1,4 @@
-# Third-party notices · Server Monitor 0.4.0
+# Third-party notices · Server Monitor 0.4.1
 
 Server Monitor's MIT license covers its own code. The following components retain their respective licenses. Include this document with distributed builds. This inventory covers the Windows x86-64 desktop and CLI Cargo dependency graphs (including build dependencies) and npm production packages. Build-only npm tooling is listed separately. It is not a legal opinion.
 

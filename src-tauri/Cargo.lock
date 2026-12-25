@@ -3152,7 +3152,7 @@ dependencies = [
 
 [[package]]
 name = "server-monitor"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "serde_json",
  "tokio",
@@ -3160,7 +3160,7 @@ dependencies = [
 
 [[package]]
 name = "server-monitor-desktop"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rusqlite",
  "serde",
