@@ -1,10 +1,4 @@
-import {
-  useDeferredValue,
-  useLayoutEffect,
-  useRef,
-  useState,
-  memo,
-} from "react";
+import { useDeferredValue, useLayoutEffect, useRef, memo } from "react";
 import { init, use, graphic } from "echarts/core";
 import type { ECharts } from "echarts/core";
 import { LineChart } from "echarts/charts";
@@ -28,6 +22,7 @@ import {
   setSmoothing,
   setSmoothingPoints,
   setTrendMinutes,
+  toggleTrendMetric,
   useMonitor,
 } from "./store";
 import { Activity, Clock3, Spline } from "lucide-react";
@@ -124,6 +119,8 @@ function Chart({
     const muted = css.getPropertyValue("--muted"),
       text = css.getPropertyValue("--text"),
       edge = css.getPropertyValue("--line");
+    // Match series() even when the available history is shorter than the window.
+    const end = points.at(-1)!.t;
     const columns = enabled.map((m) => series(points, m, minutes));
     const indices = plotIndices(columns, minutes);
     chart.current?.setOption(
@@ -141,6 +138,8 @@ function Chart({
         },
         xAxis: {
           type: "time",
+          min: end - minutes * 60000,
+          max: end,
           boundaryGap: false,
           axisLine: { show: false },
           axisTick: { show: false },
@@ -241,7 +240,7 @@ export const Trends = memo(function Trends({
   full?: boolean;
 }) {
   const minutes = useMonitor((s) => s.trendMinutes);
-  const [enabled, toggle] = useState(metrics);
+  const enabled = useMonitor((s) => s.trendMetrics);
   const smoothing = useMonitor((s) => s.smoothing);
   const smoothingPoints = useMonitor((s) => s.smoothingPoints);
   const chartMinutes = useDeferredValue(minutes);
@@ -258,15 +257,7 @@ export const Trends = memo(function Trends({
             <button
               key={m}
               aria-pressed={enabled.includes(m)}
-              onClick={() =>
-                toggle(
-                  enabled.includes(m)
-                    ? enabled.length === 1
-                      ? enabled
-                      : enabled.filter((k) => k !== m)
-                    : [...enabled, m],
-                )
-              }
+              onClick={() => toggleTrendMetric(m)}
             >
               <i style={{ background: colors[m] }} />
               {labels[m]}

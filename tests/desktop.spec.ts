@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 
 test("ranking columns stay aligned across live samples and scrollbar changes", async ({
   page,
@@ -263,7 +263,23 @@ test("multiple servers, ranking, charts, details, saved preferences and removal"
   await expect(minutes).toHaveAttribute("aria-valuetext", "24 小时");
   await btn("显存").click();
   await expect(btn("显存")).toHaveAttribute("aria-pressed", "false");
+  await btn("内存").click();
+  await btn("用户排行").click();
+  await btn("历史趋势").click();
+  await expect(btn("内存")).toHaveAttribute("aria-pressed", "false");
+  await expect(btn("显存")).toHaveAttribute("aria-pressed", "false");
+  await btn("监控总览").click();
+  await expect(btn("显存")).toHaveAttribute("aria-pressed", "false");
+  await btn("GPU").click();
+  await btn("CPU").click();
+  await expect(btn("CPU")).toHaveAttribute("aria-pressed", "true");
+  await btn("GPU").click();
   await page.reload();
+  await expect(btn("显存")).toHaveAttribute("aria-pressed", "false");
+  await expect(btn("内存")).toHaveAttribute("aria-pressed", "false");
+  await expect(btn("GPU")).toHaveAttribute("aria-pressed", "true");
+  await btn("内存").click();
+  await btn("显存").click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await expect(smoothing).toHaveAttribute("aria-pressed", "false");
   await smoothing.click();
@@ -522,7 +538,11 @@ test("a smoothed peak still reports its raw reading on hover", async ({
   await expect(page.getByLabel("平滑点数")).toHaveValue("5");
   const chart = page.locator(".chart canvas").first();
   await expect(chart).toBeVisible();
-  await chart.hover();
+  // The peak is four seconds before the end of the five-minute window.
+  const { width, height } = (await chart.boundingBox())!;
+  await chart.hover({
+    position: { x: width - 16 - ((width - 56) * 4) / 300, y: height / 2 },
+  });
   await expect
     .poll(() => page.evaluate(() => (window as any).labels))
     .toContain("100.00%");
@@ -569,10 +589,8 @@ test("sidebar drag keeps the selected page, handles cancellation and persists", 
   await expect(page.locator("h1")).toHaveText("跨服务器 GPU 总览");
 });
 
-test("full day chart keeps yesterday after a fresh sample and zooms to minutes", async ({
-  page,
-}) => {
-  await page.addInitScript(() => {
+async function openTrendHistory(page: Page, seconds: number) {
+  await page.addInitScript((seconds) => {
     const w = window as any;
     w.isTauri = true;
     const end = new Date(2026, 1, 2, 12).getTime();
@@ -591,7 +609,9 @@ test("full day chart keeps yesterday after a fresh sample and zooms to minutes",
       invoke: async (cmd: string, args: any) => {
         if (cmd === "profiles") return { aliases: [], host: "test-day" };
         if (cmd === "history")
-          return Array.from({ length: 86400 }, (_, i) => point(i));
+          return Array.from({ length: seconds }, (_, i) =>
+            point(86400 - seconds + i),
+          );
         if (cmd === "connect")
           args.events.onmessage({ state: "online", point: point(86400) });
       },
@@ -602,10 +622,28 @@ test("full day chart keeps yesterday after a fresh sample and zooms to minutes",
       if (/^\d\d:\d\d/.test(args[0])) w.labels.push(args[0]);
       draw.apply(this, args);
     };
-  });
+  }, seconds);
   await page.goto("/");
   await page.getByRole("button", { name: "历史趋势" }).click();
-  const range = page.getByRole("slider", { name: "显示范围" });
+  return page.getByRole("slider", { name: "显示范围" });
+}
+
+test("short history keeps the selected time span on the axis", async ({ page }) => {
+  const range = await openTrendHistory(page, 141);
+  await range.fill("106");
+  await expect(range).toHaveAttribute("aria-valuetext", "11 小时");
+  const ticks = () => page.evaluate(() => (window as any).labels);
+  await expect.poll(ticks).toContain("06:00");
+  await range.press("End");
+  await expect.poll(ticks).toContain("00:00");
+  await range.press("Home");
+  await expect.poll(ticks).toContain("11:59:30");
+});
+
+test("full day chart keeps yesterday after a fresh sample and zooms to minutes", async ({
+  page,
+}) => {
+  const range = await openTrendHistory(page, 86400);
   await range.press("End");
   await expect(range).toHaveAttribute("aria-valuetext", "24 小时");
   await expect

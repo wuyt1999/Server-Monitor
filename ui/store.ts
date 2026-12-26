@@ -5,6 +5,8 @@ import type { Host, Live, Point, Settings } from "./model";
 import {
   validHost,
   appendPoint,
+  metrics,
+  type Metric,
   normalizeNav,
   type NavKey,
   defaults,
@@ -20,6 +22,7 @@ type Config = {
   smoothing: boolean;
   smoothingPoints: number;
   trendMinutes: number;
+  trendMetrics: Metric[];
   navOrder: NavKey[];
 };
 type State = Config & {
@@ -33,6 +36,11 @@ type State = Config & {
   recent: { host: string; t: number; messages: string[] }[];
 };
 const key = "server-monitor.v1";
+function validTrendMetrics(value: unknown) {
+  if (!Array.isArray(value)) return metrics;
+  const visible = metrics.filter((metric) => value.includes(metric));
+  return visible.length ? visible : metrics;
+}
 export function loadConfig(): Config {
   try {
     const c = JSON.parse(localStorage.getItem(key) ?? "null");
@@ -47,6 +55,7 @@ export function loadConfig(): Config {
         smoothing: c.smoothing !== false,
         smoothingPoints: validSmoothingPoints(c.smoothingPoints),
         trendMinutes: validTrendMinutes(c.trendMinutes),
+        trendMetrics: validTrendMetrics(c.trendMetrics),
       };
   } catch {
     /* start with an empty list if preferences were corrupted */
@@ -58,6 +67,7 @@ export function loadConfig(): Config {
     smoothing: true,
     smoothingPoints: 3,
     trendMinutes: 5,
+    trendMetrics: metrics,
     navOrder: normalizeNav([]),
   };
 }
@@ -96,6 +106,7 @@ function config(change: Partial<Config>) {
     smoothing,
     smoothingPoints,
     trendMinutes,
+    trendMetrics,
     navOrder,
   } = get();
   localStorage.setItem(
@@ -107,6 +118,7 @@ function config(change: Partial<Config>) {
       smoothing,
       smoothingPoints,
       trendMinutes,
+      trendMetrics,
       navOrder,
     }),
   );
@@ -118,6 +130,13 @@ export const setSmoothingPoints = (n: number) =>
   config({ smoothingPoints: validSmoothingPoints(n) });
 export const setTrendMinutes = (n: number) =>
   config({ trendMinutes: validTrendMinutes(n) });
+export function toggleTrendMetric(metric: Metric) {
+  const visible = get().trendMetrics;
+  if (visible.length === 1 && visible[0] === metric) return;
+  config({
+    trendMetrics: metrics.filter((m) => visible.includes(m) !== (m === metric)),
+  });
+}
 export const select = (selected: string) => config({ selected });
 export const setTheme = (theme: Theme) => config({ theme });
 export function applyTheme(theme: Theme) {
