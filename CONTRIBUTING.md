@@ -20,7 +20,7 @@ npm run tauri -- dev
 
 ## 本地构建
 
-安装依赖后运行 `.\tools\update-desktop.ps1`，可编译桌面版并重启本地实例。只构建不重启时使用以下命令。
+安装依赖后运行 `.\tools\update-desktop.ps1`，可编译桌面版并重启本地实例。启动成功后，脚本会在当前用户的开始菜单创建或更新 `Server Monitor (Dev)` 快捷方式，指向项目内的 `release\Server Monitor.exe`。只构建不重启时使用以下命令。
 
 ```powershell
 npm run build

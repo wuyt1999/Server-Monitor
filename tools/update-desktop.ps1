@@ -22,11 +22,11 @@ try {
         npm.cmd ci
         if ($LASTEXITCODE -ne 0) { throw "npm ci failed ($LASTEXITCODE)." }
     }
-    Write-Host '[1/4] Building frontend...'
+    Write-Host '[1/5] Building frontend...'
     npm.cmd run build
     if ($LASTEXITCODE -ne 0) { throw "Frontend build failed ($LASTEXITCODE)." }
 
-    Write-Host '[2/4] Building desktop release...'
+    Write-Host '[2/5] Building desktop release...'
     # Cargo accepts unit-separated flags, including paths containing spaces.
     $flags = @()
     if ($previousFlags) { $flags += $previousFlags }
@@ -46,7 +46,7 @@ try {
     Pop-Location
 }
 
-Write-Host '[3/4] Stopping Server Monitor and installing the new build...'
+Write-Host '[3/5] Stopping Server Monitor and installing the new build...'
 [void][IO.Directory]::CreateDirectory($release)
 try {
     Copy-Item -LiteralPath $build -Destination $stage
@@ -65,7 +65,23 @@ try {
 } finally {
     if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage }
 }
-Write-Host '[4/4] Starting Server Monitor...'
+Write-Host '[4/5] Starting Server Monitor...'
 $app = Start-Process -FilePath $target -WorkingDirectory $release -PassThru
 if ($app.WaitForExit(2000)) { throw "Server Monitor exited during startup ($($app.ExitCode))." }
 Write-Host "Server Monitor started (PID $($app.Id))."
+
+Write-Host '[5/5] Updating the current user Start menu shortcut...'
+$programs = [Environment]::GetFolderPath('Programs', 'Create')
+$linkPath = Join-Path $programs 'Server Monitor (Dev).lnk'
+$shell = New-Object -ComObject WScript.Shell
+$link = $shell.CreateShortcut($linkPath)
+$link.TargetPath = $target
+$link.Arguments = ''
+$link.WorkingDirectory = $release
+$link.IconLocation = "$target,0"
+$link.Save()
+$saved = $shell.CreateShortcut($linkPath)
+if ($saved.TargetPath -ne $target -or $saved.WorkingDirectory -ne $release -or $saved.Arguments) {
+    throw "Could not verify Start menu shortcut: $linkPath"
+}
+Write-Host "Updated $linkPath"
