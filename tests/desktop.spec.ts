@@ -15,8 +15,14 @@ test("ranking columns stay aligned across live samples and scrollbar changes", a
         if (cmd !== "connect") return;
         w.sample = (high: boolean) => {
           const users = Array.from({ length: high ? 24 : 4 }, (_, i) => ({
-            uid: i,
-            name: i === 0 && high ? "long-running-training-account" : "u" + i,
+            uid: !high && i === 0 ? 42 : 1000 + i,
+            name:
+              i === 0
+                ? high
+                  ? "long-running-training-account"
+                  : "_apt"
+                : "u" + i,
+            process_count: i + 1,
             cpu_cores: high ? 100.1 : 0.01,
             host_pct: high ? 39.1 : 0.01,
             vram_bytes: high ? 123 * 2 ** 30 : 0,
@@ -32,7 +38,13 @@ test("ranking columns stay aligned across live samples and scrollbar changes", a
             state: "online",
             point: { t: Date.now(), cpu: 1, ram: 1, gpu: 1, vram: 1 },
             frame: {
-              users,
+              users: high
+                ? users
+                : [
+                    ...users,
+                    { ...users[0], name: "_rpc", uid: 43 },
+                    { ...users[0], name: "<unknown>", uid: null },
+                  ],
               cards: [
                 {
                   index: 0,
@@ -64,12 +76,48 @@ test("ranking columns stay aligned across live samples and scrollbar changes", a
   for (const full of [false, true]) {
     if (full)
       await page.getByRole("button", { name: "用户排行", exact: true }).click();
-    for (const width of [1460, 960]) {
+    for (const width of [1920, 1460, 1281, 1111, 960]) {
       await page.setViewportSize({ width, height: 800 });
       await expect(table.locator("tbody tr")).toHaveCount(4);
+      await expect(table.getByText("other", { exact: true })).toHaveCount(1);
+      await expect(table).not.toContainText(/_apt|_rpc|<unknown>/);
       const before = await geometry();
+      const panelHeight = await page
+        .locator(".ranking")
+        .evaluate((e) => e.clientHeight);
+      await table.getByRole("button", { name: "CPU 核数" }).click();
+      expect(await geometry()).toEqual(before);
+      expect(
+        await table
+          .locator("th button")
+          .evaluateAll((buttons) =>
+            buttons
+              .filter((b) => b.scrollWidth > b.clientWidth)
+              .map((b) => b.textContent),
+          ),
+      ).toEqual([]);
       await page.evaluate(() => (window as any).sample(true));
-      await expect(table.locator("tbody tr")).toHaveCount(full ? 24 : 5);
+      await expect(table.locator("tbody tr")).toHaveCount(full ? 10 : 5);
+      if (full) {
+        const spacing = await page.locator(".rank-list").evaluate((list) => {
+          const cells = list.querySelectorAll("tbody tr:first-child td");
+          const bounds = list.getBoundingClientRect();
+          return {
+            right:
+              bounds.left +
+              list.clientWidth -
+              cells[5].getBoundingClientRect().right,
+            firstGap: cells[1].getBoundingClientRect().right - bounds.left,
+            overflow: list.scrollWidth - list.clientWidth,
+          };
+        });
+        expect(spacing.right).toBeGreaterThanOrEqual(width >= 1460 ? 80 : 15);
+        expect(spacing.firstGap).toBeLessThan(320);
+        expect(spacing.overflow).toBe(0);
+        expect(
+          await page.locator(".ranking").evaluate((e) => e.clientHeight),
+        ).toBe(panelHeight);
+      }
       expect.soft(await geometry()).toEqual(before);
       expect
         .soft(
@@ -81,6 +129,25 @@ test("ranking columns stay aligned across live samples and scrollbar changes", a
       await page.evaluate(() => (window as any).sample(false));
     }
   }
+  await page.evaluate(() => (window as any).sample(true));
+  const limit = page.getByLabel("显示人数");
+  await limit.selectOption("0");
+  await expect(table.locator("tbody tr")).toHaveCount(24);
+  await limit.selectOption("3");
+  await expect(table.locator("tbody tr")).toHaveCount(3);
+  await page.getByPlaceholder("搜索用户").fill("u23");
+  await expect(table.locator("tbody td")).toHaveText([
+    /u23$/,
+    "24",
+    "100.10",
+    "39.10%",
+    "1200%",
+    "123.00 GiB",
+  ]);
+  await page.reload();
+  await page.getByRole("button", { name: "用户排行", exact: true }).click();
+  await expect(limit).toHaveValue("3");
+  await expect(table.locator("tbody tr")).toHaveCount(3);
 });
 test("multiple servers, ranking, charts, details, saved preferences and removal", async ({
   page,
@@ -106,11 +173,12 @@ test("multiple servers, ranking, charts, details, saved preferences and removal"
         if (cmd === "connect") {
           const gib = 2 ** 30;
           const users = Array.from({ length: 5 }, (_, i) => ({
-            uid: i,
+            uid: 1000 + i,
             name: ["alex", "lin", "rui", "mira", "sam"][i],
+            process_count: 10 - i,
             host_pct: i + 1,
             cpu_cores: (i + 1) * 2.56,
-            vram_bytes: (5 - i) * gib * (i < 3 ? 4 : 2),
+            vram_bytes: i === 4 ? gib / 16 : (5 - i) * gib * (i < 3 ? 4 : 2),
             gpus: {},
           }));
           const cards = [0, 45, 76, 2, 98, 61, 90, 85].map((busy_pct, i) => {
@@ -125,7 +193,12 @@ test("multiple servers, ranking, charts, details, saved preferences and removal"
               index: i,
               errors: [],
               processes: [
-                { pid: 100 + i, uid, vram_bytes: used, sm_pct: busy_pct },
+                {
+                  pid: 100 + i,
+                  uid: users[uid].uid,
+                  vram_bytes: used,
+                  sm_pct: busy_pct,
+                },
               ],
               temp_c: 30 + Math.round(busy_pct * 0.4),
               total_bytes: gib * 24,
@@ -246,9 +319,33 @@ test("multiple servers, ranking, charts, details, saved preferences and removal"
   await expect(page.getByText("已暂停", { exact: true })).toBeVisible();
   await btn("继续").click();
   await btn("用户排行").click();
-  await page.getByLabel("排行方式").selectOption("sm");
+  await expect(page.locator(".ranking th")).toHaveText([
+    "用户",
+    "进程数",
+    "CPU 核数",
+    "CPU 占比",
+    "GPU 用量",
+    "显存用量",
+  ]);
+  await btn("进程数").click();
+  await expect(page.locator("tbody tr").first()).toContainText("alex");
+  await btn("GPU 用量").click();
+  await expect(page.locator("tbody tr").first()).toContainText("rui");
+  await expect(page.locator("tbody tr").first()).toContainText("161%");
+  await expect(
+    page.locator("tbody tr").filter({ hasText: "sam" }),
+  ).toContainText("0.06 GiB");
+  await btn("CPU 核数").click();
   await expect(page.locator("tbody tr").first()).toContainText("sam");
-  await page.getByLabel("排行方式").selectOption("cpu");
+  await btn("CPU 核数").click();
+  await expect(page.locator("tbody tr").first()).toContainText("alex");
+  await expect(page.locator('th[aria-sort="ascending"]')).toHaveText(
+    "CPU 核数",
+  );
+  await btn("CPU 占比").press("Enter");
+  await expect(page.locator('th[aria-sort="descending"]')).toHaveText(
+    "CPU 占比",
+  );
   await expect(page.locator("tbody tr").first()).toContainText("sam");
   await page.getByPlaceholder("搜索用户").fill("mira");
   await expect(page.locator("tbody tr")).toHaveCount(1);
@@ -261,25 +358,28 @@ test("multiple servers, ranking, charts, details, saved preferences and removal"
   await smoothing.click();
   await minutes.press("End");
   await expect(minutes).toHaveAttribute("aria-valuetext", "24 小时");
-  await btn("显存").click();
-  await expect(btn("显存")).toHaveAttribute("aria-pressed", "false");
+  const vramLegend = page
+    .locator(".legend")
+    .getByRole("button", { name: "显存" });
+  await vramLegend.click();
+  await expect(vramLegend).toHaveAttribute("aria-pressed", "false");
   await btn("内存").click();
   await btn("用户排行").click();
   await btn("历史趋势").click();
   await expect(btn("内存")).toHaveAttribute("aria-pressed", "false");
-  await expect(btn("显存")).toHaveAttribute("aria-pressed", "false");
+  await expect(vramLegend).toHaveAttribute("aria-pressed", "false");
   await btn("监控总览").click();
-  await expect(btn("显存")).toHaveAttribute("aria-pressed", "false");
+  await expect(vramLegend).toHaveAttribute("aria-pressed", "false");
   await btn("GPU").click();
   await btn("CPU").click();
   await expect(btn("CPU")).toHaveAttribute("aria-pressed", "true");
   await btn("GPU").click();
   await page.reload();
-  await expect(btn("显存")).toHaveAttribute("aria-pressed", "false");
+  await expect(vramLegend).toHaveAttribute("aria-pressed", "false");
   await expect(btn("内存")).toHaveAttribute("aria-pressed", "false");
   await expect(btn("GPU")).toHaveAttribute("aria-pressed", "true");
   await btn("内存").click();
-  await btn("显存").click();
+  await vramLegend.click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await expect(smoothing).toHaveAttribute("aria-pressed", "false");
   await smoothing.click();

@@ -23,6 +23,7 @@ type Config = {
   smoothingPoints: number;
   trendMinutes: number;
   trendMetrics: Metric[];
+  rankLimit: number;
   navOrder: NavKey[];
 };
 type State = Config & {
@@ -36,6 +37,7 @@ type State = Config & {
   recent: { host: string; t: number; messages: string[] }[];
 };
 const key = "server-monitor.v1";
+export const rankLimits = [1, 3, 5, 10, 15, 20, 30, 50, 100, 0];
 function validTrendMetrics(value: unknown) {
   if (!Array.isArray(value)) return metrics;
   const visible = metrics.filter((metric) => value.includes(metric));
@@ -56,6 +58,7 @@ export function loadConfig(): Config {
         smoothingPoints: validSmoothingPoints(c.smoothingPoints),
         trendMinutes: validTrendMinutes(c.trendMinutes),
         trendMetrics: validTrendMetrics(c.trendMetrics),
+        rankLimit: rankLimits.includes(c.rankLimit) ? c.rankLimit : 10,
       };
   } catch {
     /* start with an empty list if preferences were corrupted */
@@ -68,6 +71,7 @@ export function loadConfig(): Config {
     smoothingPoints: 3,
     trendMinutes: 5,
     trendMetrics: metrics,
+    rankLimit: 10,
     navOrder: normalizeNav([]),
   };
 }
@@ -107,6 +111,7 @@ function config(change: Partial<Config>) {
     smoothingPoints,
     trendMinutes,
     trendMetrics,
+    rankLimit,
     navOrder,
   } = get();
   localStorage.setItem(
@@ -119,11 +124,13 @@ function config(change: Partial<Config>) {
       smoothingPoints,
       trendMinutes,
       trendMetrics,
+      rankLimit,
       navOrder,
     }),
   );
 }
 export const setHostOrder = (hosts: Host[]) => config({ hosts });
+export const setRankLimit = (rankLimit: number) => config({ rankLimit });
 export const setNavOrder = (navOrder: NavKey[]) => config({ navOrder });
 export const setSmoothing = (smoothing: boolean) => config({ smoothing });
 export const setSmoothingPoints = (n: number) =>

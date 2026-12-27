@@ -752,6 +752,71 @@ td:last-child {
 .ranking table {
   table-layout: fixed;
 }
+.rank-limit {
+  color: var(--sub);
+  background-color: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding-inline: 10px;
+  height: 31px;
+  font-size: 13px;
+}
+.ranking-full > * {
+  max-width: 1100px;
+  margin-inline: auto;
+}
+.rank-list {
+  margin-top: 10px;
+  padding-inline-end: clamp(16px, 20% - 128px, 92px);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+.rank-list table {
+  margin-top: 0;
+}
+.rank-list th {
+  position: sticky;
+  top: 0;
+  background: var(--panel);
+  z-index: 1;
+}
+.rank-empty {
+  text-align: center;
+  line-height: 40px;
+}
+.rank-sort {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 3px;
+  width: 100%;
+  height: 29px;
+}
+th:first-child .rank-sort {
+  justify-content: flex-start;
+}
+.rank-sort svg {
+  flex: none;
+  opacity: 0.5;
+}
+th[aria-sort] .rank-sort,
+.rank-sort:hover,
+.rank-sort:focus-visible {
+  color: var(--blue);
+}
+th[aria-sort] .rank-sort svg,
+.rank-sort:hover svg {
+  opacity: 1;
+}
+.bottom .ranking :is(td, th) {
+  padding-inline: 2px;
+}
+.bottom .ranking .rank-sort {
+  gap: 1px;
+}
+.bottom .ranking .who {
+  gap: 4px;
+}
 .ranking td {
   overflow: hidden;
   text-overflow: ellipsis;

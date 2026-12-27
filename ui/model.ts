@@ -3,6 +3,7 @@ export type Point = { t: number } & Record<Metric, number | null>;
 export type User = {
   uid: number | null;
   name: string;
+  process_count: number;
   cpu_cores: number;
   host_pct: number;
   vram_bytes: number;
@@ -31,6 +32,7 @@ export type Card = {
   }[];
 };
 export type Frame = {
+  uid_min?: number;
   logical_cpus: number;
   pids: number;
   denied: number;
@@ -128,27 +130,85 @@ export function clock(t: number) {
     second: "2-digit",
   });
 }
-export function peak(u: User) {
-  return Object.values(u.gpus).reduce(
-    (max, g) => g.sm_samples_pct.reduce((a, b) => Math.max(a, b), max),
-    -1,
-  );
+// Only the ranking combines accounts. Device details still use the original UIDs.
+export function rankingUsers(users: User[], uidMin = 1000) {
+  const rows: User[] = [];
+  const other: User = {
+    uid: null,
+    name: "other",
+    process_count: 0,
+    cpu_cores: 0,
+    host_pct: 0,
+    vram_bytes: 0,
+    missing_vram: 0,
+    gpus: {},
+  };
+  for (const u of users) {
+    const service =
+      u.uid == null ||
+      u.uid < uidMin ||
+      u.uid === 65534 ||
+      u.name === "_apt" ||
+      u.name === "_rpc";
+    if (u.uid === 0 || !service) {
+      rows.push(u);
+      continue;
+    }
+    other.process_count += u.process_count;
+    other.cpu_cores += u.cpu_cores;
+    other.host_pct += u.host_pct;
+    other.vram_bytes += u.vram_bytes;
+    other.missing_vram += u.missing_vram;
+    for (const [id, gpu] of Object.entries(u.gpus)) {
+      const target = (other.gpus[id] ??= {
+        vram_bytes: 0,
+        missing_vram: 0,
+        sm_samples_pct: [],
+      });
+      target.vram_bytes += gpu.vram_bytes;
+      target.missing_vram += gpu.missing_vram;
+      target.sm_samples_pct.push(...gpu.sm_samples_pct);
+    }
+  }
+  if (rows.length !== users.length) rows.push(other);
+  return rows;
 }
-export function rank(users: User[], key: "cpu" | "vram" | "cards" | "sm") {
-  const value = (u: User) =>
-    key === "sm"
-      ? peak(u)
-      : key === "cpu"
-        ? u.cpu_cores
-        : key === "cards"
-          ? Object.keys(u.gpus).length
-          : u.vram_bytes;
-  return [...users].sort(
-    (a, b) =>
-      value(b) - value(a) ||
-      a.name.localeCompare(b.name) ||
-      (a.uid ?? -1) - (b.uid ?? -1),
-  );
+
+export function gpuUsage(u: User) {
+  const devices = Object.values(u.gpus);
+  if (!devices.length) return 0;
+  let total: number | null = null;
+  for (const device of devices) {
+    for (const sample of device.sm_samples_pct) total = (total ?? 0) + sample;
+  }
+  return total;
+}
+const rankValues = {
+  processes: (u: User) => u.process_count,
+  cpu: (u: User) => u.cpu_cores,
+  host: (u: User) => u.host_pct,
+  gpu: gpuUsage,
+  vram: (u: User) => u.vram_bytes,
+};
+export type RankKey = "name" | keyof typeof rankValues;
+export function rank(users: User[], key: RankKey, ascending = key === "name") {
+  const direction = ascending ? 1 : -1;
+  return [...users].sort((a, b) => {
+    if (key !== "name") {
+      const left = rankValues[key](a);
+      const right = rankValues[key](b);
+      // Unavailable samples sort last in both directions.
+      if (left !== right) {
+        if (left == null) return 1;
+        if (right == null) return -1;
+        return direction * (left - right);
+      }
+    }
+    return (
+      (key === "name" ? direction : 1) * a.name.localeCompare(b.name) ||
+      (a.uid ?? -1) - (b.uid ?? -1)
+    );
+  });
 }
 export function owners(users: User[], index: number) {
   return users

@@ -1,11 +1,17 @@
 import unittest
-from unittest.mock import patch
+from unittest.mock import mock_open, patch
 from collectors.linux import collector as c
 from collectors.linux.nvidia import Process, merge_memory, U64
 from collectors.linux.verify import parse_pmon, top_users
 
 
 class TestCollector(unittest.TestCase):
+    def test_regular_uid_min(self):
+        with patch("builtins.open", mock_open(read_data=b"# UID_MIN 1000\nUID_MIN 500\n")):
+            self.assertEqual(c.regular_uid_min(), 500)
+        with patch("builtins.open", side_effect=OSError):
+            self.assertEqual(c.regular_uid_min(), 1000)
+
     def test_host_cpu_uses_interval(self):
         self.assertEqual(c.host_usage((100, 30), (200, 105)), 25)
         self.assertIsNone(c.host_usage((1, 0), (1, 0)))
@@ -29,6 +35,8 @@ class TestCollector(unittest.TestCase):
                                          dict(pid=99, vram_bytes=None, sm_pct=None)])]
         rows = c.aggregate(old, new, cards, 100, 8, resolve=lambda pid,start: 42)
         self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0]["process_count"], 4)
+        self.assertEqual(rows[1]["process_count"], 1)
         self.assertEqual(rows[0]["cpu_cores"], 2)
         self.assertEqual(rows[0]["host_pct"], 25)
         self.assertEqual(rows[0]["vram_bytes"], 37)
@@ -36,6 +44,15 @@ class TestCollector(unittest.TestCase):
         self.assertEqual(rows[0]["gpus"]["1"]["sm_samples_pct"], [])
         self.assertIsNone(rows[1]["uid"])
         self.assertEqual(rows[1]["missing_vram"], 1)
+
+    @patch.object(c, "username", str)
+    def test_idle_processes_remain_visible(self):
+        sample = {1: (10, 0), 2: (11, 7)}
+        rows = c.aggregate((1, sample, 0), (2, sample, 0), [], 100, 8,
+                           resolve=lambda pid, start: 42)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["process_count"], 2)
+        self.assertEqual(rows[0]["cpu_cores"], 0)
 
     def test_pmon_dynamic_columns(self):
         result = parse_pmon("""# gpu pid type sm mem fb command

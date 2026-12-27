@@ -80,19 +80,24 @@ def aggregate(previous, current, cards, hz, cores, resolve=owner):
     owners = {}
 
     def user(pid):
-        if pid not in owners:
-            stat = current[1].get(pid)
-            owners[pid] = resolve(pid, stat[0]) if stat else None
-        uid = owners[pid]
+        # A PID may appear in /proc and on multiple GPUs in the same frame.
+        if pid in owners:
+            return owners[pid]
+        stat = current[1].get(pid)
+        uid = resolve(pid, stat[0]) if stat else None
         if uid not in users:
-            users[uid] = dict(uid=uid, name=username(uid), cpu_ticks=0,
+            users[uid] = dict(uid=uid, name=username(uid), cpu_ticks=0, process_count=0,
                               vram_bytes=0, missing_vram=0, gpus={})
-        return users[uid]
+        row = users[uid]
+        row["process_count"] += 1
+        owners[pid] = row
+        return row
 
     for pid, (start, ticks) in current[1].items():
+        row = user(pid)
         old = previous[1].get(pid)
         if old and old[0] == start and ticks > old[1]:
-            user(pid)["cpu_ticks"] += ticks - old[1]
+            row["cpu_ticks"] += ticks - old[1]
     for card in cards:
         for proc in card["processes"]:
             row = user(proc["pid"])
@@ -112,9 +117,22 @@ def aggregate(previous, current, cards, hz, cores, resolve=owner):
     return sorted(users.values(), key=lambda x: -x["cpu_cores"])
 
 
+def regular_uid_min():
+    try:
+        with open("/etc/login.defs", "rb") as src:
+            for line in src:
+                fields = line.split()
+                if len(fields) >= 2 and fields[0] == b"UID_MIN" and fields[1].isdigit():
+                    return int(fields[1])
+    except OSError:
+        pass
+    return 1000
+
+
 def run(interval, count, verify=None):
     import resource
     hz, cores = os.sysconf("SC_CLK_TCK"), os.cpu_count()
+    uid_min = regular_uid_min()
     gpu_error = None
     try:
         gpu = Nvidia()
@@ -140,7 +158,7 @@ def run(interval, count, verify=None):
                          cpu_pct=host_usage(ticks, next_ticks), ram=ram(),
                          elapsed_s=round(current[0] - previous[0], 6),
                          logical_cpus=cores, pids=len(current[1]), denied=current[2],
-                         gpu_error=gpu_error, cards=cards, users=rows)
+                         gpu_error=gpu_error, cards=cards, users=rows, uid_min=uid_min)
             previous = current
             ticks = next_ticks
             now_cpu = time.process_time()

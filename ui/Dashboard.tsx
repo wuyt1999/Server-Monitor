@@ -8,14 +8,26 @@ import {
   Thermometer,
   UsersRound,
   Search,
-  ArrowDownWideNarrow,
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   Layers3,
   AlertTriangle,
 } from "lucide-react";
+import { rankLimits, setRankLimit, useMonitor } from "./store";
 import { Spark, Trends } from "./Chart";
 import { Modal } from "./Modal";
-import { colors, metrics, owners, peak, rank, memory, GIB } from "./model";
-import type { User, Frame, Live, Card } from "./model";
+import {
+  colors,
+  metrics,
+  owners,
+  gpuUsage,
+  rankingUsers,
+  rank,
+  memory,
+  GIB,
+} from "./model";
+import type { User, Frame, Live, Card, RankKey } from "./model";
 
 export type Page = "home" | "gpu" | "users" | "history";
 function Avatar({ name }: { name: string }) {
@@ -292,21 +304,66 @@ function Ranking({
   more?: () => void;
   full?: boolean;
 }) {
-  const [by, sort] = useState<"cpu" | "vram" | "cards" | "sm">(
-    frame.cards.length ? "vram" : "cpu",
-  );
+  const [{ by, ascending }, sort] = useState<{
+    by: RankKey;
+    ascending: boolean;
+  }>({
+    by: frame.cards.length ? "vram" : "cpu",
+    ascending: false,
+  });
+  function header(key: RankKey, label: string, basis = label) {
+    const active = by === key;
+    const nextAscending = active ? !ascending : key === "name";
+    const Icon = !active ? ArrowUpDown : ascending ? ArrowUp : ArrowDown;
+    return (
+      <th
+        scope="col"
+        aria-sort={
+          active ? (ascending ? "ascending" : "descending") : undefined
+        }
+      >
+        <button
+          className="rank-sort"
+          title={`按${basis}${nextAscending ? "升序" : "降序"}排列`}
+          onClick={() => sort({ by: key, ascending: nextAscending })}
+        >
+          {label}
+          <Icon size={12} aria-hidden="true" />
+        </button>
+      </th>
+    );
+  }
   const [q, search] = useState("");
-  const rows = rank(frame.users, by).filter((u) =>
-    u.name.toLowerCase().includes(q.trim().toLowerCase()),
+  const rankLimit = useMonitor((s) => s.rankLimit);
+  const limit = full ? rankLimit : 5;
+  const query = q.trim().toLowerCase();
+  const matches = rankingUsers(frame.users, frame.uid_min).filter((u) =>
+    u.name.toLowerCase().includes(query),
   );
+  const rows = rank(matches, by, ascending).slice(0, limit || undefined);
+  const hasGpu = frame.cards.length > 0;
   return (
-    <section className="panel ranking">
+    <section className={full ? "panel ranking ranking-full" : "panel ranking"}>
       <div className="flex items-center gap-2">
         <h2>
           <UsersRound />
           用户排行
         </h2>
         <div className="flex items-center ml-auto gap-3">
+          {full && (
+            <select
+              className="rank-limit"
+              aria-label="显示人数"
+              value={rankLimit}
+              onChange={(e) => setRankLimit(Number(e.target.value))}
+            >
+              {rankLimits.map((n) => (
+                <option key={n} value={n}>
+                  {n ? `前 ${n} 名` : "全部用户"}
+                </option>
+              ))}
+            </select>
+          )}
           {full && (
             <label className="search">
               <Search size={15} />
@@ -317,19 +374,6 @@ function Ranking({
               />
             </label>
           )}
-          <label className="sort">
-            <ArrowDownWideNarrow size={15} />
-            <select
-              aria-label="排行方式"
-              value={by}
-              onChange={(e) => sort(e.target.value as typeof by)}
-            >
-              <option value="vram">显存</option>
-              <option value="cpu">CPU</option>
-              <option value="cards">卡数</option>
-              <option value="sm">最大进程 SM</option>
-            </select>
-          </label>
           {!full && (
             <button className="link" onClick={more}>
               全部 <ChevronRight size={14} />
@@ -337,78 +381,78 @@ function Ranking({
           )}
         </div>
       </div>
-      <table>
-        <colgroup>
-          <col style={{ width: full ? "22%" : "34%" }} />
-          <col style={{ width: full ? "12%" : "21%" }} />
-          {full && <col style={{ width: "12%" }} />}
-          <col style={{ width: "20%" }} />
-          <col style={{ width: full ? "14%" : "25%" }} />
-          {full && <col style={{ width: "20%" }} />}
-        </colgroup>
-        <thead>
-          <tr>
-            <th>用户</th>
-            <th>CPU 核数</th>
-            {full && <th>整机占比</th>}
-            <th>{full ? "GPU 编号" : by === "sm" ? "最大 SM" : "GPU 数"}</th>
-            <th>显存</th>
-            {full && <th>进程 SM 采样</th>}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.slice(0, full ? undefined : 5).map((u, i) => {
-            const indices = Object.keys(u.gpus);
-            const gpuIds = indices.join(", ") || "—";
-            const sm = full
-              ? indices
-                  .flatMap((k) => u.gpus[k].sm_samples_pct.map((v) => v + "%"))
-                  .join(" · ") || "—"
-              : "";
-            return (
-              <tr key={String(u.uid)}>
-                <td>
-                  <div className="who">
-                    <span className="ordinal">{i + 1}</span>
-                    <Avatar name={u.name} />
-                    <span className="truncate" title={u.name}>
-                      {u.name}
-                    </span>
-                  </div>
-                </td>
-                <td>{u.cpu_cores.toFixed(2)}</td>
-                {full && <td>{u.host_pct.toFixed(2)}%</td>}
-                <td title={full ? gpuIds : undefined}>
-                  {!frame.cards.length
-                    ? "—"
-                    : full
-                      ? gpuIds
-                      : by === "sm"
-                        ? peak(u) < 0
-                          ? "—"
-                          : peak(u) + "%"
-                        : indices.length}
-                </td>
-                <td>
-                  {frame.cards.length
-                    ? memory(u.vram_bytes) + (u.missing_vram ? " *" : "")
-                    : "—"}
-                </td>
-                {full && <td title={sm}>{sm}</td>}
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-      {!rows.length && <p className="empty">暂无匹配的用户</p>}
-      {frame.users.some((u) => u.missing_vram > 0) && (
-        <p className="help">* 仅包含已知显存。</p>
-      )}
+      <div
+        className={full ? "rank-list" : undefined}
+        style={
+          full && limit
+            ? {
+                height: `min(${30 + 40 * limit}px, max(230px, 100dvh - 260px))`,
+              }
+            : undefined
+        }
+      >
+        <table>
+          <colgroup>
+            <col style={{ width: full ? "20%" : "27%" }} />
+            <col style={{ width: full ? "11%" : "14%" }} />
+            <col style={{ width: full ? "17%" : "19%" }} />
+            {full && <col style={{ width: "17%" }} />}
+            <col style={{ width: full ? "17%" : "19%" }} />
+            <col style={{ width: full ? "18%" : "21%" }} />
+          </colgroup>
+          <thead>
+            <tr>
+              {header("name", "用户", "用户名")}
+              {header("processes", full ? "进程数" : "进程")}
+              {header("cpu", "CPU 核数")}
+              {full && header("host", "CPU 占比")}
+              {header("gpu", "GPU 用量", "各进程 SM 采样之和")}
+              {header("vram", full ? "显存用量" : "显存")}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((u, i) => {
+              const gpu = hasGpu ? gpuUsage(u) : null;
+              return (
+                <tr key={String(u.uid)}>
+                  <td>
+                    <div className="who">
+                      <span className="ordinal">{i + 1}</span>
+                      <Avatar name={u.name} />
+                      <span
+                        className="truncate"
+                        title={
+                          u.uid == null
+                            ? "系统服务和无法确认归属的进程"
+                            : u.name
+                        }
+                      >
+                        {u.name}
+                      </span>
+                    </div>
+                  </td>
+                  <td>{u.process_count}</td>
+                  <td>{u.cpu_cores.toFixed(2)}</td>
+                  {full && <td>{u.host_pct.toFixed(2)}%</td>}
+                  <td>{gpu == null ? "—" : gpu + "%"}</td>
+                  <td title={u.missing_vram ? "仅包含已知显存" : undefined}>
+                    {hasGpu
+                      ? (u.vram_bytes / GIB).toFixed(2) +
+                        " GiB" +
+                        (u.missing_vram ? " *" : "")
+                      : "—"}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        {!rows.length && <p className="rank-empty help">暂无匹配的用户</p>}
+      </div>
       {full && (
         <p className="help mt-4">
-          按 Linux 有效 UID 汇总。GPU 编号包括图形进程占用。SM
-          每个值对应一个进程的有效采样，按最大进程 SM
-          排序时只比较各用户最高的一条。
+          进程数按可见 PID 去重。CPU 占比以整机为准。GPU 用量为各进程有效 SM
+          采样之和，可超过 100%，不等同于整卡利用率。
         </p>
       )}
     </section>

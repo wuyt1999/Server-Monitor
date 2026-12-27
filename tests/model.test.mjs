@@ -2,6 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   owners,
+  gpuUsage,
+  rankingUsers,
   rank,
   series,
   smoothSeries,
@@ -37,7 +39,12 @@ test("ranks whole user and per-card totals independently", () => {
   const input = [a, b];
   assert.equal(rank(input, "vram")[0], a);
   assert.equal(rank(input, "cpu")[0], b);
-  assert.equal(rank(input, "cards")[0], a);
+  assert.equal(rank(input, "cpu", true)[0], a);
+  assert.equal(rank(input, "name", false)[0], b);
+  const first = { ...a, host_pct: 80 };
+  assert.equal(rank([first, { ...b, host_pct: 10 }], "host")[0], first);
+  const many = { ...a, process_count: 9 };
+  assert.equal(rank([{ ...b, process_count: 1 }, many], "processes")[0], many);
   assert.deepEqual(owners(input, 0), [b, a]);
   assert.deepEqual(owners(input, 1), [a]);
   assert.deepEqual(input, [a, b]);
@@ -50,7 +57,45 @@ test("equal VRAM ranks do not change when CPU activity changes", () => {
   assert.deepEqual(rank([b, a], "vram"), [a, b]);
   assert.deepEqual(rank([a, b], "cpu"), [b, a]);
 });
-test("peak SM separates absent samples and idle processes without summing", () => {
+test("ranking merges services and unknown before sorting while keeping raw owners", () => {
+  const user = (uid, name) => ({
+    uid,
+    name,
+    process_count: 2,
+    cpu_cores: 1.5,
+    host_pct: 3,
+    vram_bytes: 100,
+    missing_vram: 1,
+    gpus: { 0: { vram_bytes: 100, missing_vram: 1, sm_samples_pct: [50] } },
+  });
+  const root = user(0, "root"),
+    scientist = user(500, "_lab");
+  const raw = [
+    root,
+    scientist,
+    user(44, "_apt"),
+    user(45, "_rpc"),
+    user(null, "<unknown>"),
+    user(65534, "nobody"),
+    user(499, "daemon"),
+  ];
+  const rows = rankingUsers(raw, 500);
+  assert.deepEqual(
+    rows.map((u) => u.name),
+    ["root", "_lab", "other"],
+  );
+  const other = rank(rows, "gpu")[0];
+  assert.equal(other.name, "other");
+  assert.equal(other.process_count, 10);
+  assert.equal(other.cpu_cores, 7.5);
+  assert.equal(other.host_pct, 15);
+  assert.equal(other.vram_bytes, 500);
+  assert.equal(other.missing_vram, 5);
+  assert.equal(gpuUsage(other), 250);
+  assert.equal(gpuUsage(raw[2]), 50);
+  assert.deepEqual(rankingUsers([root, scientist], 500), [root, scientist]);
+});
+test("GPU percentage sums processes across cards and keeps missing samples last", () => {
   const u = (samples) => ({
     gpus: { 0: { sm_samples_pct: samples } },
     cpu_cores: 0,
@@ -59,7 +104,14 @@ test("peak SM separates absent samples and idle processes without summing", () =
     b = u([80]),
     c = u([]),
     d = u([0]);
-  assert.deepEqual(rank([c, a, b, d], "sm"), [b, a, d, c]);
+  const two = u([100]);
+  two.gpus[1] = { sm_samples_pct: [100] };
+  assert.equal(gpuUsage(two), 200);
+  assert.equal(gpuUsage(a), 120);
+  assert.equal(gpuUsage(c), null);
+  assert.equal(gpuUsage({ gpus: {} }), 0);
+  assert.deepEqual(rank([c, a, b, d], "gpu"), [a, b, d, c]);
+  assert.deepEqual(rank([c, a, b, d], "gpu", true), [d, b, a, c]);
 });
 test("chart drops expired points and breaks gaps", () => {
   const points = [
