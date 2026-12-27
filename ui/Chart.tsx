@@ -2,7 +2,12 @@ import { useDeferredValue, useLayoutEffect, useRef, memo } from "react";
 import { init, use, graphic } from "echarts/core";
 import type { ECharts } from "echarts/core";
 import { LineChart } from "echarts/charts";
-import { TooltipComponent, GridComponent } from "echarts/components";
+import {
+  TooltipComponent,
+  GridComponent,
+  MarkLineComponent,
+  MarkPointComponent,
+} from "echarts/components";
 import { CanvasRenderer } from "echarts/renderers";
 import {
   clock,
@@ -10,23 +15,35 @@ import {
   labels,
   metrics,
   series,
+  gapLinks,
+  gapMs,
   smoothSeries,
   plotIndices,
   durationRange,
   trendDurations,
   formatDuration,
-  pointRange,
+  strengthRange,
+  smoothingStrengths,
+  smoothingWindowMs,
+  formatWindow,
 } from "./model";
 import type { Point, Metric } from "./model";
 import {
   setSmoothing,
-  setSmoothingPoints,
+  setSmoothingStrength,
   setTrendMinutes,
   toggleTrendMetric,
   useMonitor,
 } from "./store";
 import { Activity, Clock3, Spline } from "lucide-react";
-use([LineChart, TooltipComponent, GridComponent, CanvasRenderer]);
+use([
+  LineChart,
+  TooltipComponent,
+  GridComponent,
+  MarkLineComponent,
+  MarkPointComponent,
+  CanvasRenderer,
+]);
 
 export function Spark({ metric, points }: { metric: Metric; points: Point[] }) {
   const data = points.slice(-40);
@@ -39,7 +56,7 @@ export function Spark({ metric, points }: { metric: Metric; points: Point[] }) {
   data.forEach((p, i) => {
     const v = p[metric];
     if (v == null) return;
-    if (!i || data[i - 1][metric] == null || p.t - data[i - 1].t > 15500)
+    if (!i || data[i - 1][metric] == null || p.t - data[i - 1].t > gapMs)
       segments.push([]);
     segments
       .at(-1)!
@@ -93,12 +110,12 @@ function Chart({
   points,
   minutes,
   enabled,
-  smoothingPoints,
+  windowMs,
 }: {
   points: Point[];
   minutes: number;
   enabled: Metric[];
-  smoothingPoints: number;
+  windowMs: number;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const chart = useRef<ECharts | null>(null);
@@ -164,21 +181,49 @@ function Chart({
         },
         series: enabled.map((m, index) => {
           const samples = columns[index];
+          const data = windowMs
+            ? smoothSeries(samples, windowMs, indices)
+            : indices
+              ? indices.map((i) => samples[i])
+              : samples;
+          const links = windowMs ? gapLinks(data, minutes) : [];
+          const latest = samples.at(-1);
           return {
             type: "line",
             name: labels[m],
-            smooth: smoothingPoints ? 0.3 : false,
+            smooth: windowMs ? 0.3 : false,
             smoothMonotone: "x",
             connectNulls: false,
             showSymbol: samples.length < 2,
             symbol: "circle",
             symbolSize: 5,
-            data: smoothingPoints
-              ? smoothSeries(samples, smoothingPoints, indices)
-              : indices
-                ? indices.map((i) => samples[i])
-                : samples,
-            encode: { x: 0, y: 1, tooltip: smoothingPoints ? 2 : 1 },
+            data,
+            markLine: links.length
+              ? {
+                  silent: true,
+                  symbol: "none",
+                  label: { show: false },
+                  lineStyle: {
+                    color: colors[m],
+                    type: [3, 3],
+                    width: 1.5,
+                    opacity: 0.7,
+                  },
+                  data: links,
+                }
+              : undefined,
+            markPoint:
+              windowMs && latest && latest[1] != null && samples.length > 1
+                ? {
+                    silent: true,
+                    symbol: "circle",
+                    symbolSize: 6,
+                    label: { show: false },
+                    itemStyle: { color: colors[m] },
+                    data: [{ coord: latest }],
+                  }
+                : undefined,
+            encode: { x: 0, y: 1, tooltip: windowMs ? 2 : 1 },
             itemStyle: { color: colors[m] },
             lineStyle: { width: 2 },
             areaStyle: {
@@ -196,7 +241,7 @@ function Chart({
       },
       { notMerge: true },
     );
-  }, [points, minutes, enabled, theme, smoothingPoints]);
+  }, [points, minutes, enabled, theme, windowMs]);
   return <div className="chart" ref={ref} />;
 }
 function TrendSlider({
@@ -205,6 +250,7 @@ function TrendSlider({
   value,
   text,
   disabled,
+  title,
   onChange,
 }: {
   label: string;
@@ -212,6 +258,7 @@ function TrendSlider({
   value: number;
   text: string;
   disabled?: boolean;
+  title?: string;
   onChange: (n: number) => void;
 }) {
   const percent = (100 * (value - range.min)) / (range.max - range.min);
@@ -223,12 +270,15 @@ function TrendSlider({
         {...range}
         value={value}
         disabled={disabled}
+        title={title}
         aria-label={label}
         aria-valuetext={text}
         style={{ backgroundSize: percent + "% 4px, 100% 4px" }}
         onChange={(e) => onChange(e.currentTarget.valueAsNumber)}
       />
-      <span className="range-value">{text}</span>
+      <span className="range-value" title={title}>
+        {text}
+      </span>
     </>
   );
 }
@@ -242,9 +292,18 @@ export const Trends = memo(function Trends({
   const minutes = useMonitor((s) => s.trendMinutes);
   const enabled = useMonitor((s) => s.trendMetrics);
   const smoothing = useMonitor((s) => s.smoothing);
-  const smoothingPoints = useMonitor((s) => s.smoothingPoints);
+  const strength = useMonitor((s) => s.smoothingStrength);
+  const windowMs = smoothingWindowMs(minutes, strength);
+  const interval = useMonitor(
+    (s) => s.hosts.find((h) => h.host === s.selected)?.interval,
+  );
+  const minimum =
+    interval && windowMs < 2 * interval * 1000
+      ? `按当前采样间隔，最少 3 点覆盖约 ${2 * interval} 秒。`
+      : "";
+  const hint = `平滑强度 ${strength}% · 目标窗口 ${formatWindow(windowMs)}。${minimum}虚线表示短暂缺测，末端圆点为最新实测值。`;
   const chartMinutes = useDeferredValue(minutes);
-  const chartPoints = useDeferredValue(smoothing ? smoothingPoints : 0);
+  const chartWindow = useDeferredValue(smoothing ? windowMs : 0);
   return (
     <section className={"panel trends " + (full ? "full" : "")}>
       <div className="flex items-center justify-between gap-2">
@@ -286,19 +345,23 @@ export const Trends = memo(function Trends({
           <button
             className="smoothing"
             aria-pressed={smoothing}
-            title={smoothing ? "关闭平滑，显示原始折线" : "开启加权平滑"}
+            aria-label="平滑"
+            title={smoothing ? hint + "点击关闭平滑。" : "点击开启自适应平滑"}
             onClick={() => setSmoothing(!smoothing)}
           >
             <Spline size={14} />
-            平滑
+            平滑强度
           </button>
           <TrendSlider
-            label="平滑点数"
-            range={pointRange}
+            label="平滑强度"
+            title={hint}
+            range={strengthRange}
             disabled={!smoothing}
-            value={smoothingPoints}
-            text={smoothingPoints + " 点"}
-            onChange={setSmoothingPoints}
+            value={smoothingStrengths.indexOf(strength) + 1}
+            text={strength + "%"}
+            onChange={(index) =>
+              setSmoothingStrength(smoothingStrengths[index - 1])
+            }
           />
         </div>
       </div>
@@ -307,7 +370,7 @@ export const Trends = memo(function Trends({
           points={points}
           minutes={chartMinutes}
           enabled={enabled}
-          smoothingPoints={chartPoints}
+          windowMs={chartWindow}
         />
       ) : (
         <div className="empty">等待历史数据</div>

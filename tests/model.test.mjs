@@ -6,7 +6,12 @@ import {
   rankingUsers,
   rank,
   series,
+  gapLinks,
   smoothSeries,
+  smoothingWindowMs,
+  smoothingStrengths,
+  validSmoothingStrength,
+  formatWindow,
   validHost,
   validTrendMinutes,
   trendDurations,
@@ -127,33 +132,103 @@ test("chart drops expired points and breaks gaps", () => {
     [70000, 85],
   ]);
 });
-test("trend smoothing preserves timestamps, raw peaks and the latest value", () => {
+test("smoothing strength uses fine steps and scales with the visible duration", () => {
+  assert.equal(smoothingStrengths[0], 0.1);
+  assert.equal(smoothingStrengths.at(-1), 10);
+  for (const [i, v] of smoothingStrengths.entries()) {
+    assert.equal(validSmoothingStrength(v), v);
+    if (i) assert.ok(v > smoothingStrengths[i - 1]);
+  }
+  for (const v of [null, undefined, "3", NaN, 0, 31, -1, 2.01])
+    assert.equal(validSmoothingStrength(v), 2);
+  assert.equal(smoothingWindowMs(5, 2), 6000);
+  assert.equal(formatWindow(smoothingWindowMs(1, 2)), "1.2 秒");
+  assert.equal(formatWindow(smoothingWindowMs(1440, 2)), "28 分 48 秒");
+  assert.equal(formatWindow(smoothingWindowMs(1440, 10)), "2 小时 24 分");
+});
+test("time windows handle mixed sampling intervals and protect short ranges", () => {
+  for (const seconds of [1, 2, 5, 10]) {
+    const data = Array.from({ length: 61 }, (_, i) => [
+      i * seconds * 1000,
+      i === 30 ? 100 : 0,
+    ]);
+    assert.equal(smoothSeries(data, 60)[30][1], 50);
+    assert.equal(smoothSeries(data, 60000)[30][1], 100 / (30 / seconds + 1));
+  }
+  const jitter = [0, 500, 2000, 3000, 5000].map((t, i) => [
+    t + 1700000000000,
+    i === 2 ? 100 : 0,
+  ]);
+  // At 2 s, the triangular weights for a 4 s span are 1.5, 2, 3.5, 2.5.
+  assert.equal(smoothSeries(jitter, 4000)[2][1], 350 / 9.5);
+});
+test("edge smoothing keeps the raw reading separate from the trend", () => {
   const data = [0, 100, 0, 20, 80].map((v, i) => [i * 1000, v]);
   const original = structuredClone(data);
-  assert.deepEqual(smoothSeries(data), [
-    [0, 0, 0],
+  assert.deepEqual(smoothSeries(data, 2000), [
+    [0, 100 / 3, 0],
     [1000, 50, 100],
     [2000, 30, 0],
     [3000, 30, 20],
-    [4000, 80, 80],
+    [4000, 60, 80],
   ]);
   assert.deepEqual(data, original);
-  assert.deepEqual(smoothSeries([]), []);
-  assert.deepEqual(smoothSeries([[1, 12]]), [[1, 12, 12]]);
+  assert.deepEqual(smoothSeries([], 2000), []);
+  assert.deepEqual(smoothSeries([[1, 12]], 2000), [[1, 12, 12]]);
 });
-test("configurable triangular smoothing narrows at edges and gaps", () => {
+test("triangular smoothing normalizes only available weights at gaps", () => {
   const data = [0, 0, 90, 0, 0, null, 90, 90, 90].map((v, i) => [i, v]);
-  const five = smoothSeries(data, 5);
+  const five = smoothSeries(data, 4);
   assert.deepEqual(
     five.map(([, value]) => value),
-    [0, 22.5, 30, 22.5, 0, null, 90, 90, 90],
+    [15, 22.5, 30, 22.5, 15, null, 90, 90, 90],
   );
   assert.equal(five[2][2], 90);
-  assert.deepEqual(smoothSeries(data, 31), five);
+  assert.equal(smoothSeries(data, 31)[4][1], 18);
   const spike = Array.from({ length: 31 }, (_, i) => [i, i === 15 ? 80 : 0]);
-  assert.equal(smoothSeries(spike, 31)[15][1], 5);
-  for (const n of [0, 2, 4, 32, NaN, "7", null])
-    assert.deepEqual(smoothSeries(data, n), smoothSeries(data));
+  assert.equal(smoothSeries(spike, 30)[15][1], 5);
+});
+test("a short reconnect does not amplify edge spikes or invent samples", () => {
+  const points = Array.from({ length: 7201 }, (_, i) => ({
+    t: i * 1000,
+    gpu: i === 1200 || i === 7200 ? 100 : i < 1200 ? 40 : 70,
+  })).filter((p) => p.t <= 1200000 || p.t >= 1226000);
+  const raw = series(points, "gpu", 120);
+  const values = smoothSeries(raw, 720000, plotIndices([raw], 120));
+  const gap = values.findIndex((p) => p[1] == null);
+  const before = values[gap - 1],
+    after = values[gap + 1];
+  assert.equal(before[2], 100);
+  assert.ok(before[1] > 40 && before[1] < 41);
+  assert.equal(after[1], 70);
+  assert.equal(values.at(-1)[2], 100);
+  assert.ok(values.at(-1)[1] < 71);
+  assert.deepEqual(gapLinks(values, 120), [
+    [{ coord: before.slice(0, 2) }, { coord: after.slice(0, 2) }],
+  ]);
+  assert.deepEqual(gapLinks(values, 5), []);
+  assert.deepEqual(
+    gapLinks(
+      [
+        [0, 10],
+        [1000, null],
+        [61000, 20],
+      ],
+      1440,
+    ),
+    [],
+  );
+  assert.deepEqual(
+    gapLinks(
+      [
+        [0, 10],
+        [1000, null],
+        [2000, 20],
+      ],
+      120,
+    ),
+    [],
+  );
 });
 test("trend smoothing never blends across missing readings or offline periods", () => {
   const points = [
@@ -167,7 +242,7 @@ test("trend smoothing never blends across missing readings or offline periods", 
   ];
   const raw = series(points, "gpu", 5);
   assert.deepEqual(
-    smoothSeries(raw, 31).map(([t, v]) => [t, v]),
+    smoothSeries(raw, 8640000).map(([t, v]) => [t, v]),
     raw,
   );
 });
@@ -210,12 +285,9 @@ test("one day of one-second points stays bounded, per-series peaks and gaps surv
   assert.ok(keep.length < 4100);
   for (const i of [0, 5000, 5011, 5998, 5999, 6000, 86400])
     assert.ok(keep.includes(i));
-  const smoothed = smoothSeries(data[0], 15, keep);
+  const smoothed = smoothSeries(data[0], smoothingWindowMs(1440, 2), keep);
   assert.equal(smoothed[keep.indexOf(5000)][2], 100);
-  assert.deepEqual(
-    smoothed[keep.indexOf(5000)],
-    smoothSeries(data[0].slice(4990, 5011), 15)[10],
-  );
+  assert.equal(smoothed[keep.indexOf(5000)][1], 1 + 99 / 865);
   assert.deepEqual(smoothed.at(-1), [day + 1000, 1, 1]);
 });
 test("navigation order ignores obsolete ids, deduplicates and retains all pages", () => {

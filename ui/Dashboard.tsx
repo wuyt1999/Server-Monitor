@@ -473,7 +473,8 @@ export function Dashboard({
       <>
         <Trends points={live.points} full />
         <p className="help">
-          显示截至最后一次采样的历史记录，最长 24 小时。点击图例可隐藏对应曲线。
+          最长显示 24
+          小时。点击图例可隐藏曲线。开启平滑时，虚线表示短暂缺测，末端圆点为最新实测值。
         </p>
       </>
     );

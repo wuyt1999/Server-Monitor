@@ -276,31 +276,55 @@ export function appendPoint(points: Point[], next: Point) {
   return kept;
 }
 type Sample = [time: number, value: number | null];
+export const gapMs = 15500;
 export function series(points: Point[], metric: Metric, minutes: number) {
   const min = (points.at(-1)?.t ?? 0) - minutes * 60000;
   const values: Sample[] = [];
   for (let i = lowerBound(points, min); i < points.length; i++) {
     const p = points[i];
     const last = values.at(-1)?.[0];
-    if (last != null && p.t - last > 15500) values.push([last + 1000, null]);
+    if (last != null && p.t - last > gapMs) values.push([last + 1000, null]);
     values.push([p.t, p[metric]]);
   }
   return values;
 }
 export const durationRange = { min: 1, max: trendDurations.length, step: 1 };
-export const pointRange = { min: 3, max: 31, step: 2 };
+// Fractions of the visible time span, with finer steps at low strengths.
+export const smoothingStrengths = [
+  ...Array.from({ length: 30 }, (_, i) => (i + 1) / 10),
+  ...Array.from({ length: 15 }, (_, i) => (16 + i) / 5),
+  ...Array.from({ length: 8 }, (_, i) => 6 + (i + 1) / 2),
+];
+export const strengthRange = {
+  min: 1,
+  max: smoothingStrengths.length,
+  step: 1,
+};
+export const defaultStrength = 2;
 export function validTrendMinutes(value: unknown) {
   return typeof value === "number" && trendDurations.includes(value)
     ? value
     : 5;
 }
-export function validSmoothingPoints(value: unknown) {
-  return typeof value === "number" &&
-    value >= pointRange.min &&
-    value <= pointRange.max &&
-    (value - pointRange.min) % pointRange.step === 0
+export function validSmoothingStrength(value: unknown) {
+  return typeof value === "number" && smoothingStrengths.includes(value)
     ? value
-    : pointRange.min;
+    : defaultStrength;
+}
+export function smoothingWindowMs(minutes: number, strength: number) {
+  return Math.round((minutes * 60000 * strength) / 100);
+}
+export function formatWindow(ms: number) {
+  const hours = Math.floor(ms / 3600000);
+  const minutes = Math.floor(ms / 60000) % 60;
+  const seconds = (ms % 60000) / 1000;
+  return [
+    hours && hours + " 小时",
+    minutes && minutes + " 分",
+    seconds && seconds + " 秒",
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
 // Keep the same timestamps for every line so the tooltip can compare metrics.
@@ -336,31 +360,97 @@ export function plotIndices(columns: Sample[][], minutes: number) {
   return indices;
 }
 
-// Sum nested symmetric windows to get triangular weights (e.g. 1:2:3:2:1).
-// Stop at either boundary so the latest reading is always the actual sample.
+// Dashed connectors are annotations only. Never inject estimates into the series.
+export function gapLinks(
+  data: [number, number | null, ...unknown[]][],
+  minutes: number,
+) {
+  const maxGap = Math.min(60000, minutes * 60000 * 0.01);
+  const links = [];
+  for (let i = 1; i < data.length - 1; i++) {
+    if (data[i][1] != null) continue;
+    const [from, a] = data[i - 1];
+    const [to, b] = data[i + 1];
+    if (a == null || b == null || to - from <= gapMs || to - from > maxGap)
+      continue;
+    links.push([{ coord: [from, a] }, { coord: [to, b] }]);
+  }
+  return links;
+}
+
+// Triangular weights are linear on either side of the center. Prefix sums of
+// t, v and t*v let us evaluate each half without rescanning the entire window.
+// The input and optional drawing indices are ordered by increasing time.
 export function smoothSeries(
   samples: Sample[],
-  points = 3,
+  windowMs: number,
   indices?: number[],
 ) {
-  const radius = (validSmoothingPoints(points) - 1) / 2;
-  function smoothAt(i: number) {
-    const [t, raw] = samples[i];
-    if (raw == null) return [t, null, null];
-    let windowSum = raw;
-    let weighted = raw;
-    let weight = 1;
-    for (let d = 1; d <= radius; d++) {
-      const left = samples[i - d]?.[1];
-      const right = samples[i + d]?.[1];
-      if (left == null || right == null) break;
-      windowSum += left + right;
-      weighted += windowSum;
-      weight += 2 * d + 1;
+  const n = samples.length;
+  const times = new Float64Array(n + 1);
+  const values = new Float64Array(n + 1);
+  const products = new Float64Array(n + 1);
+  const result: [number, number | null, number | null][] = [];
+  let start = 0;
+  while (start < n) {
+    if (samples[start][1] == null) {
+      if (!indices || indices[result.length] === start)
+        result.push([samples[start][0], null, null]);
+      start++;
+      continue;
     }
-    return [t, weighted / weight, raw];
+    // Use relative time to avoid multiplying measurements by epoch timestamps.
+    const origin = samples[start][0];
+    let end = start;
+    while (end < n && samples[end][1] != null) {
+      const t = samples[end][0] - origin;
+      const v = samples[end][1]!;
+      times[end + 1] = times[end] + t;
+      values[end + 1] = values[end] + v;
+      products[end + 1] = products[end] + t * v;
+      end++;
+    }
+    let left = start,
+      right = start;
+    for (let i = start; i < end; i++) {
+      if (indices && indices[result.length] !== i) continue;
+      const [time, raw] = samples[i];
+      if (end - start < 3) {
+        result.push([time, raw, raw]);
+        continue;
+      }
+      // Clip each side independently and normalize by the weights that remain.
+      // A gap must not shrink the well-sampled side to a single raw reading.
+      const radius = windowMs / 2;
+      while (samples[left][0] < time - radius) left++;
+      while (right < end && samples[right][0] <= time + radius) right++;
+      // Include both immediate neighbors even at the shortest settings.
+      const prev = Math.max(start, i - 1);
+      const next = Math.min(end - 1, i + 1);
+      const lo = Math.min(left, prev);
+      const hi = Math.max(right, next + 1);
+      const step = Math.max(time - samples[prev][0], samples[next][0] - time);
+      const height = Math.max(radius, step) + step;
+      const center = time - origin;
+      const a = height - center,
+        b = height + center;
+      const weighted =
+        a * (values[i] - values[lo]) +
+        products[i] -
+        products[lo] +
+        b * (values[hi] - values[i]) -
+        (products[hi] - products[i]);
+      const weight =
+        a * (i - lo) +
+        times[i] -
+        times[lo] +
+        b * (hi - i) -
+        (times[hi] - times[i]);
+      result.push([time, weighted / weight, raw]);
+    }
+    start = end;
   }
-  return indices ? indices.map(smoothAt) : samples.map((_, i) => smoothAt(i));
+  return result;
 }
 export function validHost(s: string) {
   return /^[a-zA-Z0-9_.:][a-zA-Z0-9_.:@-]*$/.test(s);

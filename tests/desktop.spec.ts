@@ -238,11 +238,12 @@ test("multiple servers, ranking, charts, details, saved preferences and removal"
   await expect(page.locator(".tile")).toHaveCount(8);
   await expect(page.locator("canvas")).toBeVisible();
   const smoothing = btn("平滑");
-  const windowSize = page.getByRole("slider", { name: "平滑点数" });
+  const strength = page.getByRole("slider", { name: "平滑强度" });
   const minutes = page.getByRole("slider", { name: "显示范围" });
   await expect(minutes).toHaveValue("5");
   await expect(smoothing).toHaveAttribute("aria-pressed", "true");
-  await expect(windowSize).toHaveValue("3");
+  await expect(strength).toHaveAttribute("aria-valuetext", "2%");
+  await expect(strength).toHaveAttribute("title", /目标窗口 6 秒/);
   if (process.env.CAPTURE_TRENDS)
     await page
       .locator(".trends")
@@ -251,8 +252,8 @@ test("multiple servers, ranking, charts, details, saved preferences and removal"
   const before = await canvas.evaluate((el) =>
     (el as HTMLCanvasElement).toDataURL(),
   );
-  for (let i = 0; i < 3; i++) await windowSize.press("ArrowRight");
-  await expect(windowSize).toHaveAttribute("aria-valuetext", "9 点");
+  for (let i = 0; i < 3; i++) await strength.press("ArrowRight");
+  await expect(strength).toHaveAttribute("aria-valuetext", "2.3%");
   await expect
     .poll(() =>
       canvas.evaluate(
@@ -264,10 +265,10 @@ test("multiple servers, ranking, charts, details, saved preferences and removal"
   if (process.env.CAPTURE_TRENDS)
     await page
       .locator(".trends")
-      .screenshot({ path: ".local/trends-nine.png" });
+      .screenshot({ path: ".local/trends-strength.png" });
   await smoothing.click();
   await expect(smoothing).toHaveAttribute("aria-pressed", "false");
-  await expect(windowSize).toBeDisabled();
+  await expect(strength).toBeDisabled();
   await minutes.press("Home");
   await expect(minutes).toHaveValue("1");
   const track = (await minutes.boundingBox())!;
@@ -351,10 +352,14 @@ test("multiple servers, ranking, charts, details, saved preferences and removal"
   await expect(page.locator("tbody tr")).toHaveCount(1);
   await btn("历史趋势").click();
   await expect(smoothing).toHaveAttribute("aria-pressed", "true");
-  await expect(windowSize).toHaveValue("9");
+  await expect(strength).toHaveAttribute("aria-valuetext", "2.3%");
   await expect(minutes).toHaveValue(dragged);
-  await windowSize.press("End");
-  await expect(windowSize).toHaveValue("31");
+  await strength.press("Home");
+  await expect(strength).toHaveAttribute("aria-valuetext", "0.1%");
+  await minutes.press("Home");
+  await expect(strength).toHaveAttribute("title", /最少 3 点覆盖约 4 秒/);
+  await strength.press("End");
+  await expect(strength).toHaveAttribute("aria-valuetext", "10%");
   await smoothing.click();
   await minutes.press("End");
   await expect(minutes).toHaveAttribute("aria-valuetext", "24 小时");
@@ -383,7 +388,7 @@ test("multiple servers, ranking, charts, details, saved preferences and removal"
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await expect(smoothing).toHaveAttribute("aria-pressed", "false");
   await smoothing.click();
-  await expect(windowSize).toHaveValue("31");
+  await expect(strength).toHaveAttribute("aria-valuetext", "10%");
   await expect(minutes).toHaveAttribute("aria-valuetext", "24 小时");
   if (process.env.CAPTURE_TRENDS)
     await page
@@ -397,7 +402,7 @@ test("multiple servers, ranking, charts, details, saved preferences and removal"
   await btn("浅色").click();
   for (const width of [1460, 1280, 1111, 960]) {
     await page.setViewportSize({ width, height: 800 });
-    await expect(windowSize).toBeVisible();
+    await expect(strength).toBeVisible();
     expect(
       await page
         .locator(".trend-controls")
@@ -637,8 +642,11 @@ test("a smoothed peak still reports its raw reading on hover", async ({
   });
   await page.goto("/");
   await page.getByRole("button", { name: "历史趋势" }).click();
-  await page.getByLabel("平滑点数").press("ArrowRight");
-  await expect(page.getByLabel("平滑点数")).toHaveValue("5");
+  await page.getByLabel("平滑强度").press("ArrowRight");
+  await expect(page.getByLabel("平滑强度")).toHaveAttribute(
+    "aria-valuetext",
+    "2.1%",
+  );
   const chart = page.locator(".chart canvas").first();
   await expect(chart).toBeVisible();
   // The peak is four seconds before the end of the five-minute window.
@@ -692,46 +700,78 @@ test("sidebar drag keeps the selected page, handles cancellation and persists", 
   await expect(page.locator("h1")).toHaveText("跨服务器 GPU 总览");
 });
 
-async function openTrendHistory(page: Page, seconds: number) {
-  await page.addInitScript((seconds) => {
-    const w = window as any;
-    w.isTauri = true;
-    const end = new Date(2026, 1, 2, 12).getTime();
-    function point(i: number) {
-      return {
-        t: end - 86400000 + i * 1000,
-        cpu: 15 + 6 * Math.sin(i / 1000),
-        gpu: 60 + 20 * Math.cos(i / 4200),
-        ram: 35,
-        vram: 90,
+async function openTrendHistory(
+  page: Page,
+  seconds: number,
+  interrupted = false,
+) {
+  await page.addInitScript(
+    ({ seconds, interrupted }) => {
+      const w = window as any;
+      w.isTauri = true;
+      const end = new Date(2026, 1, 2, 12).getTime();
+      function point(i: number) {
+        return {
+          t: end - 86400000 + i * 1000,
+          cpu: 15 + 6 * Math.sin(i / 1000),
+          gpu: 60 + 20 * Math.cos(i / 4200),
+          ram: 35,
+          vram: 90,
+        };
+      }
+      w.__TAURI_INTERNALS__ = {
+        metadata: { currentWindow: { label: "main" } },
+        transformCallback: () => 1,
+        invoke: async (cmd: string, args: any) => {
+          if (cmd === "profiles") return { aliases: [], host: "test-day" };
+          if (cmd === "history") {
+            const points = Array.from({ length: seconds }, (_, i) =>
+              point(86400 - seconds + i),
+            );
+            if (interrupted) points.splice(1201, 25);
+            return points;
+          }
+          if (cmd === "connect")
+            args.events.onmessage({ state: "online", point: point(86400) });
+        },
       };
-    }
-    w.__TAURI_INTERNALS__ = {
-      metadata: { currentWindow: { label: "main" } },
-      transformCallback: () => 1,
-      invoke: async (cmd: string, args: any) => {
-        if (cmd === "profiles") return { aliases: [], host: "test-day" };
-        if (cmd === "history")
-          return Array.from({ length: seconds }, (_, i) =>
-            point(86400 - seconds + i),
-          );
-        if (cmd === "connect")
-          args.events.onmessage({ state: "online", point: point(86400) });
-      },
-    };
-    w.labels = [];
-    const draw = CanvasRenderingContext2D.prototype.fillText;
-    CanvasRenderingContext2D.prototype.fillText = function (...args) {
-      if (/^\d\d:\d\d/.test(args[0])) w.labels.push(args[0]);
-      draw.apply(this, args);
-    };
-  }, seconds);
+      w.labels = [];
+      const draw = CanvasRenderingContext2D.prototype.fillText;
+      CanvasRenderingContext2D.prototype.fillText = function (...args) {
+        if (/^\d\d:\d\d/.test(args[0])) w.labels.push(args[0]);
+        draw.apply(this, args);
+      };
+    },
+    { seconds, interrupted },
+  );
   await page.goto("/");
   await page.getByRole("button", { name: "历史趋势" }).click();
   return page.getByRole("slider", { name: "显示范围" });
 }
 
-test("short history keeps the selected time span on the axis", async ({ page }) => {
+test("short reconnects render dashed links on the smoothed trend", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const ctx = CanvasRenderingContext2D.prototype;
+    const dash = ctx.setLineDash;
+    ctx.setLineDash = function (pattern) {
+      if (pattern.join() === "3,3") (window as any).gapRendered = true;
+      dash.call(this, pattern);
+    };
+  });
+  const range = await openTrendHistory(page, 7200, true);
+  await range.fill("72");
+  await expect(range).toHaveAttribute("aria-valuetext", "2 小时");
+  await page.getByLabel("平滑强度").press("End");
+  await expect
+    .poll(() => page.evaluate(() => (window as any).gapRendered))
+    .toBe(true);
+});
+
+test("short history keeps the selected time span on the axis", async ({
+  page,
+}) => {
   const range = await openTrendHistory(page, 141);
   await range.fill("106");
   await expect(range).toHaveAttribute("aria-valuetext", "11 小时");
@@ -747,7 +787,9 @@ test("full day chart keeps yesterday after a fresh sample and zooms to minutes",
   page,
 }) => {
   const range = await openTrendHistory(page, 86400);
+  const strength = page.getByRole("slider", { name: "平滑强度" });
   await range.press("End");
+  await expect(strength).toHaveAttribute("title", /目标窗口 28 分 48 秒/);
   await expect(range).toHaveAttribute("aria-valuetext", "24 小时");
   await expect
     .poll(() => page.evaluate(() => (window as any).labels))
@@ -760,6 +802,7 @@ test("full day chart keeps yesterday after a fresh sample and zooms to minutes",
   await range.press("Home");
   await range.press("ArrowRight");
   await expect(range).toHaveAttribute("aria-valuetext", "2 分钟");
+  await expect(strength).toHaveAttribute("title", /目标窗口 2.4 秒/);
   // The axis hides its endpoints, leaving the midpoint of 11:58–12:00.
   await expect
     .poll(() => page.evaluate(() => (window as any).labels))

@@ -10,7 +10,8 @@ import {
   normalizeNav,
   type NavKey,
   defaults,
-  validSmoothingPoints,
+  defaultStrength,
+  validSmoothingStrength,
   validTrendMinutes,
 } from "./model";
 
@@ -20,7 +21,7 @@ type Config = {
   selected: string;
   theme: Theme;
   smoothing: boolean;
-  smoothingPoints: number;
+  smoothingStrength: number;
   trendMinutes: number;
   trendMetrics: Metric[];
   rankLimit: number;
@@ -55,7 +56,7 @@ export function loadConfig(): Config {
         ...c,
         navOrder: normalizeNav(c.navOrder),
         smoothing: c.smoothing !== false,
-        smoothingPoints: validSmoothingPoints(c.smoothingPoints),
+        smoothingStrength: validSmoothingStrength(c.smoothingStrength),
         trendMinutes: validTrendMinutes(c.trendMinutes),
         trendMetrics: validTrendMetrics(c.trendMetrics),
         rankLimit: rankLimits.includes(c.rankLimit) ? c.rankLimit : 10,
@@ -68,7 +69,7 @@ export function loadConfig(): Config {
     selected: "",
     theme: "system",
     smoothing: true,
-    smoothingPoints: 3,
+    smoothingStrength: defaultStrength,
     trendMinutes: 5,
     trendMetrics: metrics,
     rankLimit: 10,
@@ -108,7 +109,7 @@ function config(change: Partial<Config>) {
     theme,
     selected,
     smoothing,
-    smoothingPoints,
+    smoothingStrength,
     trendMinutes,
     trendMetrics,
     rankLimit,
@@ -121,7 +122,7 @@ function config(change: Partial<Config>) {
       theme,
       selected,
       smoothing,
-      smoothingPoints,
+      smoothingStrength,
       trendMinutes,
       trendMetrics,
       rankLimit,
@@ -133,8 +134,8 @@ export const setHostOrder = (hosts: Host[]) => config({ hosts });
 export const setRankLimit = (rankLimit: number) => config({ rankLimit });
 export const setNavOrder = (navOrder: NavKey[]) => config({ navOrder });
 export const setSmoothing = (smoothing: boolean) => config({ smoothing });
-export const setSmoothingPoints = (n: number) =>
-  config({ smoothingPoints: validSmoothingPoints(n) });
+export const setSmoothingStrength = (n: number) =>
+  config({ smoothingStrength: validSmoothingStrength(n) });
 export const setTrendMinutes = (n: number) =>
   config({ trendMinutes: validTrendMinutes(n) });
 export function toggleTrendMetric(metric: Metric) {

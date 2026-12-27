@@ -651,7 +651,7 @@ h2 .count,
   }
   .trend-range {
     display: grid;
-    grid-template-columns: 68px minmax(0, 1fr) 72px;
+    grid-template-columns: 86px minmax(0, 1fr) 72px;
   }
   .trend-range input {
     width: 100%;
