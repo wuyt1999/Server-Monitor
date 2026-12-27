@@ -22,7 +22,6 @@ import { Button, Modal } from "./Modal";
 import { Detail } from "./Dashboard";
 import { configure, useMonitor } from "./store";
 import {
-  clock,
   inventory,
   isFresh,
   memory,
@@ -215,7 +214,7 @@ export function Fleet({
   open: (host: string) => void;
   preferences: () => void;
 }) {
-  const { hosts, live, settings, recent } = useMonitor();
+  const { hosts, live, settings } = useMonitor();
   const [status, filter] = useState<Option>("all");
   const [sort, orderBy] = useState("host");
   const [query, search] = useState("");
@@ -411,22 +410,6 @@ export function Fleet({
           </div>
         )}
       </section>
-      {!!recent.length && (
-        <section className="panel recent">
-          <h2>
-            <Bell />
-            本次运行的空闲提醒
-          </h2>
-          {recent.map((r, i) => (
-            <div key={r.host + r.t + i}>
-              <span>
-                {clock(r.t)}　{r.host}
-              </span>
-              <span>{r.messages.join("，")}</span>
-            </div>
-          ))}
-        </section>
-      )}
       {selectedRow && (
         <Detail
           users={selectedRow.users}

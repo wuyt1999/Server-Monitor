@@ -501,6 +501,7 @@ test("fleet compares servers, filters stale devices and edits notification prefe
           }));
           a.events.onmessage({
             state: "online",
+            alerts: ["GPU 0 已空闲"],
             frame: { users, cards, ram: {}, logical_cpus: 16 },
             point: {
               t: Date.now() - (a.host === "Lab-North" ? 60000 : 0),
@@ -520,6 +521,8 @@ test("fleet compares servers, filters stale devices and edits notification prefe
   await click("GPU 总览");
   const rows = page.locator(".fleet tbody tr");
   await expect(rows).toHaveCount(8);
+  await expect(page.getByText("本次运行的空闲提醒")).toHaveCount(0);
+  await expect(page.getByText("GPU 0 已空闲")).toHaveCount(0);
   await expect(page.locator(".excluded")).toContainText("采样过期");
   await expect(page.locator(".metric .big").nth(2)).toHaveText("2");
   if (process.env.CAPTURE_PREVIEWS)

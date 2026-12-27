@@ -1159,8 +1159,7 @@ th[aria-sort] .rank-sort svg,
 .rules label,
 .criteria,
 .fleet-tools,
-.device,
-.recent > div {
+.device {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -1183,8 +1182,7 @@ th[aria-sort] .rank-sort svg,
   width: 25px;
 }
 .fleet,
-.notification-log,
-.recent {
+.notification-log {
   padding: 19px 20px 15px;
 }
 .fleet-tools {
@@ -1276,18 +1274,6 @@ th[aria-sort] .rank-sort svg,
 }
 .fleet tbody tr:hover {
   background: var(--bg);
-}
-.recent > div {
-  font-size: 13px;
-  color: var(--sub);
-  padding: 10px 0;
-  border-bottom: 1px solid var(--line);
-  gap: 20px;
-  overflow-wrap: anywhere;
-}
-.recent > div span:first-child {
-  color: var(--muted);
-  min-width: 160px;
 }
 @media (max-width: 1220px) {
   .fleet .device {
