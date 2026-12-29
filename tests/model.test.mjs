@@ -54,6 +54,25 @@ test("ranks whole user and per-card totals independently", () => {
   assert.deepEqual(owners(input, 1), [a]);
   assert.deepEqual(input, [a, b]);
 });
+test("GPU owners use per-card SM totals, then memory, then stable names", () => {
+  const user = (name, vram_bytes, sm_samples_pct) => ({
+    name,
+    gpus: { 0: { vram_bytes, sm_samples_pct } },
+  });
+  const a = user("a", 12, [50]);
+  const b = user("b", 4, [25, 40]);
+  const c = user("c", 8, [65]);
+  const idle = user("idle", 14, [0]);
+  const missing = user("missing", 16, []);
+  a.gpus[1] = { vram_bytes: 10, sm_samples_pct: [100] };
+  const input = [a, b, c, idle, missing];
+  assert.deepEqual(owners(input, 0), [c, b, a, missing, idle]);
+  assert.deepEqual(owners(input, 0, "vram"), [missing, idle, a, c, b]);
+  assert.deepEqual(owners(input, 1), [a]);
+  const d = user("d", 8, [65]);
+  assert.deepEqual(owners([d, c], 0), [c, d]);
+  assert.deepEqual(owners([user("e", 1, []), missing], 0)[0], missing);
+});
 test("equal VRAM ranks do not change when CPU activity changes", () => {
   const a = { name: "alice", vram_bytes: 0, cpu_cores: 2 };
   const b = { name: "bob", vram_bytes: 0, cpu_cores: 1 };

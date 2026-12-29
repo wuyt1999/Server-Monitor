@@ -206,6 +206,15 @@ test("multiple servers, ranking, charts, details, saved preferences and removal"
               busy_pct,
             };
           });
+          Object.assign(users[0].gpus, {
+            3: { vram_bytes: gib, sm_samples_pct: [3] },
+          });
+          cards[3].processes.push({
+            pid: 200,
+            uid: users[0].uid,
+            vram_bytes: gib,
+            sm_pct: 3,
+          });
           a.events.onmessage({
             state: "online",
             point: {
@@ -236,6 +245,9 @@ test("multiple servers, ranking, charts, details, saved preferences and removal"
   };
   await add("node-a");
   await expect(page.locator(".tile")).toHaveCount(8);
+  await expect(btn("查看 GPU 3 详情").locator(".tilefoot")).toContainText(
+    "alex",
+  );
   await expect(page.locator("canvas")).toBeVisible();
   const smoothing = btn("平滑");
   const strength = page.getByRole("slider", { name: "平滑强度" });
@@ -487,12 +499,12 @@ test("fleet compares servers, filters stale devices and edits notification prefe
               free_bytes:
                 (east ? [22, 3, 9, 7] : [30, 8, 24, 5])[index] * 2 ** 30,
               busy_pct,
+              avg_busy_pct: busy_pct,
+              memory_pct: (east
+                ? [8.3, 87.5, 62.5, 70.8]
+                : [6.25, 75, 25, 84.4])[index],
               availability:
-                index === 0
-                  ? "idle"
-                  : !east && index === 2
-                    ? "checking"
-                    : "busy",
+                index === 0 ? "idle" : !east && index === 2 ? "low" : "busy",
               processes: [],
               errors: [],
             };
@@ -504,6 +516,12 @@ test("fleet compares servers, filters stale devices and edits notification prefe
             cpu_cores: 0,
             gpus: { [uid]: { vram_bytes: 0, sm_samples_pct: [] } },
           }));
+          Object.assign(users[0].gpus, {
+            1: { vram_bytes: 50, sm_samples_pct: [30, 20] },
+          });
+          Object.assign(users[1].gpus, {
+            1: { vram_bytes: 100, sm_samples_pct: [45] },
+          });
           a.events.onmessage({
             state: "online",
             alerts: ["GPU 0 已空闲"],
@@ -526,6 +544,10 @@ test("fleet compares servers, filters stale devices and edits notification prefe
   await click("GPU 总览");
   const rows = page.locator(".fleet tbody tr");
   await expect(rows).toHaveCount(8);
+  await expect(rows.getByTitle("alice, kai", { exact: true })).toHaveText([
+    "alice",
+    "alice",
+  ]);
   await expect(page.getByText("本次运行的空闲提醒")).toHaveCount(0);
   await expect(page.getByText("GPU 0 已空闲")).toHaveCount(0);
   await expect(page.locator(".excluded")).toContainText("采样过期");
@@ -534,6 +556,12 @@ test("fleet compares servers, filters stale devices and edits notification prefe
     await page.screenshot({ path: "docs/fleet.png", animations: "disabled" });
   await page.getByLabel("设备排序").selectOption("free");
   await expect(rows.first()).toContainText("Lab-West");
+  await click("低负载");
+  await expect(rows).toHaveCount(1);
+  await expect(rows.locator(".state.low")).toHaveAttribute(
+    "title",
+    /30 秒平均利用率 0.0% · 显存占比 25.0%/,
+  );
   await click("空闲");
   await expect(rows).toHaveCount(2);
   await click("Lab-West GPU 0 详情");
@@ -552,8 +580,18 @@ test("fleet compares servers, filters stale devices and edits notification prefe
   await expect(page.getByRole("button", { name: "测试通知" })).toBeDisabled();
   await page.getByRole("switch", { name: "通知历史记录" }).check();
   await page.getByRole("switch", { name: "GPU 空闲通知" }).uncheck();
+  await page.getByLabel("空闲利用率上限").fill("40");
+  await expect(page.getByRole("alert")).toContainText("不能高于");
+  await expect(page.getByRole("button", { name: "保存" })).toBeDisabled();
+  await page.getByLabel("空闲利用率上限").fill("12");
+  await page.getByLabel("状态平均窗口").fill("45");
+  await page.getByLabel("通知平均窗口").fill("10");
   await page.getByLabel("最低可用显存").fill("12");
   await click("保存");
+  await expect(page.locator(".criteria")).toContainText(
+    "45 秒平均利用率 ≤ 12%",
+  );
+  await expect(page.locator(".criteria")).toContainText("10 秒平均利用率 ≤ 5%");
   await expect(page.locator(".criteria")).toContainText("12 GiB");
   await expect(
     page.getByRole("button", { name: "空闲通知 · 已关闭" }),
@@ -565,6 +603,12 @@ test("fleet compares servers, filters stale devices and edits notification prefe
     sound: false,
     history: true,
     closeToTray: true,
+    statusWindow: 45,
+    idleBusy: 12,
+    idleMemory: 15,
+    lowBusy: 30,
+    lowMemory: 30,
+    alertWindow: 10,
     maxBusy: 5,
     minFree: 12,
     seconds: 30,

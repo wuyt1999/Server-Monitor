@@ -22,7 +22,9 @@ export type Card = {
   total_bytes?: number;
   used_bytes?: number;
   free_bytes?: number;
-  availability?: "idle" | "checking" | "busy" | "unknown";
+  availability?: "idle" | "low" | "busy" | "unknown";
+  avg_busy_pct?: number | null;
+  memory_pct?: number | null;
   errors: string[];
   processes: {
     pid: number;
@@ -65,6 +67,12 @@ export type Settings = {
   floating: boolean;
   sound: boolean;
   history: boolean;
+  statusWindow: number;
+  idleBusy: number;
+  idleMemory: number;
+  lowBusy: number;
+  lowMemory: number;
+  alertWindow: number;
   maxBusy: number;
   minFree: number;
   seconds: number;
@@ -76,6 +84,12 @@ export const defaults: Settings = {
   floating: true,
   sound: true,
   history: true,
+  statusWindow: 30,
+  idleBusy: 10,
+  idleMemory: 15,
+  lowBusy: 30,
+  lowMemory: 30,
+  alertWindow: 0,
   maxBusy: 5,
   minFree: 8,
   seconds: 30,
@@ -210,10 +224,32 @@ export function rank(users: User[], key: RankKey, ascending = key === "name") {
     );
   });
 }
-export function owners(users: User[], index: number) {
+export const ownerHint =
+  "按该卡各用户的进程 SM 总和排序，同分或无采样时按显存占用排序";
+export function owners(
+  users: User[],
+  index: number,
+  by: "compute" | "vram" = "compute",
+) {
   return users
     .filter((u) => u.gpus[index])
-    .sort((a, b) => b.gpus[index].vram_bytes - a.gpus[index].vram_bytes);
+    .map((user) => {
+      const gpu = user.gpus[index];
+      // Only positive observed work takes priority over memory usage.
+      const sm =
+        by === "compute"
+          ? (gpu.sm_samples_pct ?? []).reduce((sum, value) => sum + value, 0)
+          : 0;
+      return { user, sm, vram: gpu.vram_bytes };
+    })
+    .sort(
+      (a, b) =>
+        b.sm - a.sm ||
+        b.vram - a.vram ||
+        a.user.name.localeCompare(b.user.name) ||
+        (a.user.uid ?? -1) - (b.user.uid ?? -1),
+    )
+    .map(({ user }) => user);
 }
 export const defaultNav = [
   "fleet",

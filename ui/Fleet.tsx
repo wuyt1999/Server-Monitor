@@ -26,36 +26,61 @@ import {
   isFresh,
   memory,
   owners,
-  type Settings,
+  ownerHint,
   realtime,
   type Delivery,
 } from "./model";
 const states = {
   idle: "空闲",
   busy: "占用中",
-  checking: "确认中",
+  low: "低负载",
   unknown: "数据不足",
 };
-const order = { idle: 0, checking: 1, busy: 2, unknown: 3 };
+const order = { idle: 0, low: 1, busy: 2, unknown: 3 };
 type Availability = keyof typeof states;
 type Option = "all" | Availability;
-function rule(s: Settings) {
-  return (
-    "利用率 ≤ " +
-    s.maxBusy +
-    "% · 可用显存 ≥ " +
-    s.minFree +
-    " GiB · 持续 " +
-    s.seconds +
-    " 秒"
-  );
-}
+const fields = {
+  statusWindow: ["状态平均窗口", "秒", 1, 300],
+  idleBusy: ["空闲利用率上限", "%", 0, 100],
+  idleMemory: ["空闲显存占比上限", "%", 0, 100],
+  lowBusy: ["低负载利用率上限", "%", 0, 100],
+  lowMemory: ["低负载显存占比上限", "%", 0, 100],
+  alertWindow: ["通知平均窗口", "秒", 0, 300],
+  maxBusy: ["最高利用率", "%", 0, 100],
+  minFree: ["最低可用显存", "GiB", 1, 1024],
+  seconds: ["连续满足时长", "秒", 5, 3600],
+} as const;
 export function Preferences({ close }: { close: () => void }) {
   const { settings, tray } = useMonitor();
   const [value, setValue] = useState(settings);
   const [message, feedback] = useState("");
   const [saving, save] = useState(false);
   const [testing, preview] = useState(false);
+  const inconsistent =
+    value.idleBusy > value.lowBusy || value.idleMemory > value.lowMemory;
+  const field = (key: keyof typeof fields) => {
+    const [name, unit, min, max] = fields[key];
+    return (
+      <label>
+        {name}
+        <input
+          aria-label={name}
+          title={`${min}–${max} ${unit}`}
+          type="number"
+          required
+          min={min}
+          max={max}
+          step={1}
+          value={Number.isNaN(value[key]) ? "" : value[key]}
+          onChange={(e) => {
+            feedback("");
+            setValue({ ...value, [key]: e.target.valueAsNumber });
+          }}
+        />
+        <span>{unit}</span>
+      </label>
+    );
+  };
   const toggle = (
     key: "closeToTray" | "enabled" | "toast" | "floating" | "sound" | "history",
     label: string,
@@ -140,7 +165,12 @@ export function Preferences({ close }: { close: () => void }) {
             "右上角显示 12 秒，点击打开主窗口。",
             AppWindow,
           )}
-          {toggle("sound", "提示音", "每组提醒播放一次 Windows 系统通知音。", Volume2)}
+          {toggle(
+            "sound",
+            "提示音",
+            "每组提醒播放一次 Windows 系统通知音。",
+            Volume2,
+          )}
           {toggle(
             "history",
             "通知历史记录",
@@ -149,34 +179,34 @@ export function Preferences({ close }: { close: () => void }) {
           )}
         </div>
         <div className="rules">
-          <b>所有服务器的空闲条件</b>
-          {(
-            [
-              ["maxBusy", "最高利用率", "%", 0, 100],
-              ["minFree", "最低可用显存", "GiB", 1, 1024],
-              ["seconds", "连续满足时长", "秒", 5, 3600],
-            ] as const
-          ).map(([key, name, unit, min, max]) => (
-            <label key={key}>
-              {name}
-              <input
-                aria-label={name}
-                type="number"
-                required
-                min={min}
-                max={max}
-                step={1}
-                value={Number.isNaN(value[key]) ? "" : value[key]}
-                onChange={(e) =>
-                  setValue({ ...value, [key]: e.target.valueAsNumber })
-                }
-              />
-              <span>{unit}</span>
-            </label>
-          ))}
+          <b>GPU 状态判定</b>
+          {field("statusWindow")}
+          {field("idleBusy")}
+          {field("idleMemory")}
+          {field("lowBusy")}
+          {field("lowMemory")}
+          <p className="help">
+            所有服务器通用。平均利用率和当前显存占比都在上限内才符合该档，优先判断空闲，超过低负载上限则显示占用中。
+          </p>
+          {inconsistent && (
+            <p role="alert" className="warn">
+              空闲上限不能高于对应的低负载上限。
+            </p>
+          )}
+        </div>
+        <div className="rules">
+          <b>空闲通知条件</b>
+          {field("alertWindow")}
+          {field("maxBusy")}
+          {field("minFree")}
+          {field("seconds")}
+          <p className="help">
+            通知独立判定，平均窗口设为 0
+            秒时使用实时利用率。两项条件需连续满足指定时长。
+          </p>
         </div>
         <p className="help">
-          首次连接已空闲的卡不会提醒。每张卡在一次连接中 5
+          首次连接已满足条件的卡不会提醒。每张卡在一次连接中 5
           分钟内最多提醒一次。测试使用当前选择，不会写入历史。
         </p>
         {message && (
@@ -188,15 +218,21 @@ export function Preferences({ close }: { close: () => void }) {
           <button
             type="button"
             className="link"
-            disabled={testing || !realtime(value)}
-            onClick={test}
+            disabled={testing || inconsistent || !realtime(value)}
+            onClick={(event) => {
+              if (event.currentTarget.form?.reportValidity()) void test();
+            }}
           >
             <Send size={14} /> 测试通知
           </button>
           <Button type="button" className="ml-auto" onClick={close}>
             取消
           </Button>
-          <Button type="submit" variant="primary" disabled={saving}>
+          <Button
+            type="submit"
+            variant="primary"
+            disabled={saving || inconsistent}
+          >
             保存
           </Button>
         </div>
@@ -298,17 +334,15 @@ export function Fleet({
             全部设备 <span className="count">{rows.length}</span>
           </h2>
           <div className="switch small">
-            {(["all", "idle", "checking", "busy", "unknown"] as const).map(
-              (s) => (
-                <button
-                  key={s}
-                  aria-pressed={s === status}
-                  onClick={() => filter(s)}
-                >
-                  {s === "all" ? "全部" : states[s]}
-                </button>
-              ),
-            )}
+            {(["all", "idle", "low", "busy", "unknown"] as const).map((s) => (
+              <button
+                key={s}
+                aria-pressed={s === status}
+                onClick={() => filter(s)}
+              >
+                {s === "all" ? "全部" : states[s]}
+              </button>
+            ))}
           </div>
           <label className="search">
             <input
@@ -330,8 +364,17 @@ export function Fleet({
           </select>
         </div>
         <button className="criteria" onClick={preferences}>
-          <SlidersHorizontal size={13} />
-          空闲条件　{rule(settings)}
+          <span>
+            <SlidersHorizontal size={13} />
+            空闲 · {settings.statusWindow} 秒平均利用率 ≤ {settings.idleBusy}% ·
+            显存占比 ≤ {settings.idleMemory}%
+          </span>
+          <span>
+            通知 ·{" "}
+            {settings.alertWindow ? settings.alertWindow + " 秒平均" : "实时"}
+            利用率 ≤ {settings.maxBusy}% · 可用显存 ≥ {settings.minFree} GiB ·
+            持续 {settings.seconds} 秒
+          </span>
         </button>
         {skipped.length > 0 && (
           <div className="help excluded">未计入 · {skipped.join("，")}</div>
@@ -347,10 +390,12 @@ export function Fleet({
               <th>服务器</th>
               <th>设备</th>
               <th>状态</th>
-              <th>利用率</th>
+              <th title="当前采样值，状态按窗口内的平均利用率判定">
+                实时利用率
+              </th>
               <th>可用显存</th>
               <th>温度</th>
-              <th>主要用户</th>
+              <th title={ownerHint}>主要用户</th>
               <th aria-label="详情" />
             </tr>
           </thead>
@@ -380,7 +425,16 @@ export function Fleet({
                     </button>
                   </td>
                   <td>
-                    <span className={"state " + state}>{states[state]}</span>
+                    <span
+                      className={"state " + state}
+                      title={
+                        card.avg_busy_pct != null && card.memory_pct != null
+                          ? `近 ${settings.statusWindow} 秒平均利用率 ${card.avg_busy_pct.toFixed(1)}% · 显存占比 ${card.memory_pct.toFixed(1)}%\n空闲上限 ${settings.idleBusy}% / ${settings.idleMemory}% · 低负载上限 ${settings.lowBusy}% / ${settings.lowMemory}%`
+                          : "等待有效的利用率和显存数据"
+                      }
+                    >
+                      {states[state]}
+                    </span>
                   </td>
                   <td>{card.busy_pct != null ? card.busy_pct + "%" : "—"}</td>
                   <td>

@@ -124,7 +124,7 @@ fn load_settings(db: &Connection) -> Settings {
 #[tauri::command]
 fn configure(settings: Settings, prefs: State<Preferences>, db: State<Db>) -> Result<(), String> {
     if !settings.valid() {
-        return Err("请检查空闲阈值范围".into());
+        return Err("请检查 GPU 状态与通知阈值范围".into());
     }
     let encoded = serde_json::to_string(&settings).map_err(|e| e.to_string())?;
     db.lock()
@@ -179,7 +179,7 @@ async fn stream(
             let delivery = notifications::deliver(
                 app,
                 settings,
-                format!("{} · {} 张 GPU 已空闲", host, alerts.len()),
+                format!("{} · {} 张 GPU 满足空闲通知条件", host, alerts.len()),
                 alerts.join("\n"),
             )
             .await;
@@ -352,6 +352,28 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn gpu_rules_survive_preferences_reload() {
+        let db = Connection::open_in_memory().unwrap();
+        setup_db(&db).unwrap();
+        let settings = Settings {
+            status_window: 45,
+            idle_busy: 12,
+            idle_memory: 18,
+            low_busy: 32,
+            low_memory: 40,
+            alert_window: 10,
+            max_busy: 7,
+            min_free: 12,
+            seconds: 60,
+            ..Settings::default()
+        };
+        let encoded = serde_json::to_string(&settings).unwrap();
+        db.execute("INSERT OR REPLACE INTO preferences VALUES(1,?)", [encoded])
+            .unwrap();
+        assert_eq!(load_settings(&db), settings);
+    }
+
     #[test]
     fn totals_and_missing_data() {
         let frame = json!({"cpu_pct":23.0,"ram":{"used_bytes":1,"total_bytes":4},"cards":[{"busy_pct":80,"total_bytes":2,"used_bytes":1},{"busy_pct":0,"total_bytes":8,"used_bytes":2}]});

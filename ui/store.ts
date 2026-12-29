@@ -166,9 +166,11 @@ export async function configure(settings: Settings) {
   await invoke("configure", { settings });
   const old = get().settings;
   if (
-    old.maxBusy !== settings.maxBusy ||
-    old.minFree !== settings.minFree ||
-    old.seconds !== settings.seconds
+    old.statusWindow !== settings.statusWindow ||
+    old.idleBusy !== settings.idleBusy ||
+    old.idleMemory !== settings.idleMemory ||
+    old.lowBusy !== settings.lowBusy ||
+    old.lowMemory !== settings.lowMemory
   ) {
     for (const [host, data] of Object.entries(get().live)) {
       if (data.frame)
@@ -178,6 +180,8 @@ export async function configure(settings: Settings) {
             cards: data.frame.cards.map((c) => ({
               ...c,
               availability: "unknown",
+              avg_busy_pct: null,
+              memory_pct: null,
             })),
           },
         });

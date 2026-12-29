@@ -21,6 +21,7 @@ import {
   colors,
   metrics,
   owners,
+  ownerHint,
   gpuUsage,
   rankingUsers,
   rank,
@@ -152,7 +153,7 @@ function GpuTile({
         {who.length ? (
           <>
             <Avatar name={who[0].name} />
-            <span className="truncate" title="按显存占用排序">
+            <span className="truncate" title={ownerHint}>
               {who[0].name}
             </span>
             {who.length > 1 && <span className="extra">+{who.length - 1}</span>}
@@ -278,7 +279,7 @@ function Devices({ frame, full }: { frame: Frame; full: boolean }) {
           <section className="panel extra-card" key={c.uuid}>
             <h2>GPU {c.index} · 用户显存分配</h2>
             <div className="flex flex-wrap gap-3 mt-3">
-              {owners(frame.users, c.index).map((u) => (
+              {owners(frame.users, c.index, "vram").map((u) => (
                 <span key={u.name} className="owner">
                   <Avatar name={u.name} />
                   {u.name} · {memory(u.gpus[c.index].vram_bytes)}

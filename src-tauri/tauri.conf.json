@@ -1,6 +1,6 @@
 {
   "productName": "Server Monitor",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "identifier": "dev.servermonitor.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
