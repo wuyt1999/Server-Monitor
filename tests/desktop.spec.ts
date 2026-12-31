@@ -10,7 +10,8 @@ test("ranking columns stay aligned across live samples and scrollbar changes", a
       metadata: { currentWindow: { label: "main" } },
       transformCallback: () => 1,
       invoke: async (cmd: string, args: any) => {
-        if (cmd === "profiles") return { aliases: [], host: "test-node" };
+        if (cmd === "profiles") return { host: "test-node" };
+        if (cmd === "ssh_aliases") return [];
         if (cmd === "history") return [];
         if (cmd !== "connect") return;
         w.sample = (high: boolean) => {
@@ -149,6 +150,59 @@ test("ranking columns stay aligned across live samples and scrollbar changes", a
   await expect(limit).toHaveValue("3");
   await expect(table.locator("tbody tr")).toHaveCount(3);
 });
+test("SSH suggestions refresh while editing and after reopening without reconnecting", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const w = window as any;
+    w.isTauri = true;
+    w.aliases = ["first"];
+    w.connects = 0;
+    w.__TAURI_INTERNALS__ = {
+      metadata: { currentWindow: { label: "main" } },
+      transformCallback: () => 1,
+      invoke: async (cmd: string) => {
+        if (cmd === "profiles") return { host: "active" };
+        if (cmd === "history") return [];
+        if (cmd === "connect") w.connects++;
+        if (cmd === "ssh_aliases") {
+          if (!w.aliases) throw Error("temporarily unavailable");
+          return w.aliases;
+        }
+      },
+    };
+  });
+  await page.goto("/");
+  const add = page.locator("aside .add");
+  const options = page.locator("#aliases option");
+  const change = (aliases: string[] | null) =>
+    page.evaluate((list) => {
+      (window as any).aliases = list;
+      window.dispatchEvent(new Event("focus"));
+    }, aliases);
+  await add.click();
+  await expect(options).toHaveAttribute("value", "first");
+  await page.getByLabel("SSH 地址").fill("manual");
+  await page.getByLabel("显示名称").fill("Lab");
+  await page.evaluate(() => {
+    (window as any).aliases = ["updated", "cloud"];
+  });
+  await expect(options).toHaveCount(2);
+  await expect(options.first()).toHaveAttribute("value", "updated");
+  await change(null);
+  await expect(page.getByText(/暂时无法读取/)).toBeVisible();
+  await expect(options).toHaveCount(2);
+  await change([]);
+  await expect(options).toHaveCount(0);
+  await expect(page.getByLabel("SSH 地址")).toHaveValue("manual");
+  await expect(page.getByLabel("显示名称")).toHaveValue("Lab");
+  await page.keyboard.press("Escape");
+  await change(["reopened"]);
+  await add.click();
+  await expect(options).toHaveAttribute("value", "reopened");
+  expect(await page.evaluate(() => (window as any).connects)).toBe(1);
+});
+
 test("multiple servers, ranking, charts, details, saved preferences and removal", async ({
   page,
 }) => {
@@ -168,7 +222,8 @@ test("multiple servers, ranking, charts, details, saved preferences and removal"
       metadata: { currentWindow: { label: "main" } },
       transformCallback: () => 1,
       invoke: async (cmd: string, a: any) => {
-        if (cmd === "profiles") return { aliases: ["node-a", "node-b"] };
+        if (cmd === "profiles") return {};
+        if (cmd === "ssh_aliases") return ["node-a", "node-b"];
         if (cmd === "history") return points;
         if (cmd === "connect") {
           const gib = 2 ** 30;
@@ -459,7 +514,8 @@ test("fleet compares servers, filters stale devices and edits notification prefe
       metadata: { currentWindow: { label: "main" } },
       transformCallback: () => 1,
       invoke: async (cmd: string, a: any) => {
-        if (cmd === "profiles") return { aliases: [], tray: true };
+        if (cmd === "profiles") return { tray: true };
+        if (cmd === "ssh_aliases") return [];
         if (cmd === "history") return [];
         if (cmd === "test_notification") {
           w.preview = a.settings;
@@ -666,7 +722,8 @@ test("a smoothed peak still reports its raw reading on hover", async ({
       metadata: { currentWindow: { label: "main" } },
       transformCallback: () => 1,
       invoke: async (cmd: string) => {
-        if (cmd === "profiles") return { aliases: [], host: "peak-test" };
+        if (cmd === "profiles") return { host: "peak-test" };
+        if (cmd === "ssh_aliases") return [];
         if (cmd === "history")
           return [0, 0, 100, 0, 0].map((cpu, i) => ({
             t: start + i * 2000,
@@ -767,7 +824,8 @@ async function openTrendHistory(
         metadata: { currentWindow: { label: "main" } },
         transformCallback: () => 1,
         invoke: async (cmd: string, args: any) => {
-          if (cmd === "profiles") return { aliases: [], host: "test-day" };
+          if (cmd === "profiles") return { host: "test-day" };
+          if (cmd === "ssh_aliases") return [];
           if (cmd === "history") {
             const points = Array.from({ length: seconds }, (_, i) =>
               point(86400 - seconds + i),
@@ -879,7 +937,8 @@ test("server order persists without switching hosts or changing sessions", async
       metadata: { currentWindow: { label: "main" } },
       transformCallback: () => 1,
       invoke: async (cmd: string, args: any) => {
-        if (cmd === "profiles") return { aliases: [] };
+        if (cmd === "profiles") return {};
+        if (cmd === "ssh_aliases") return [];
         if (cmd === "history") return [];
         if (cmd === "connect" || cmd === "disconnect")
           w.actions.push(cmd + args.host);
@@ -974,7 +1033,8 @@ test("server context menu acts on the clicked server and confirms removal", asyn
       metadata: { currentWindow: { label: "main" } },
       transformCallback: () => 1,
       invoke: async (cmd: string, args: any) => {
-        if (cmd === "profiles") return { aliases: [] };
+        if (cmd === "profiles") return {};
+        if (cmd === "ssh_aliases") return ["alpha", "beta"];
         if (cmd === "history") return [];
         if (cmd === "connect" || cmd === "disconnect")
           w.calls.push([cmd, args.host, args.forget ?? false]);
@@ -1018,6 +1078,7 @@ test("server context menu acts on the clicked server and confirms removal", asyn
   ]);
   await right();
   await item("编辑服务器").click();
+  await expect(page.locator("#aliases option")).toHaveCount(2);
   await expect(page.getByLabel("SSH 地址")).toHaveValue("beta");
   await page.getByLabel("显示名称").fill("Beta Lab");
   await page.getByRole("button", { name: "保存" }).click();

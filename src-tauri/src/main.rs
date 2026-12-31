@@ -135,29 +135,40 @@ fn configure(settings: Settings, prefs: State<Preferences>, db: State<Db>) -> Re
     Ok(())
 }
 #[tauri::command]
-fn profiles(prefs: State<Preferences>) -> Value {
-    let cfg = std::env::var_os("USERPROFILE")
-        .map(std::path::PathBuf::from)
-        .and_then(|home| std::fs::read_to_string(home.join(".ssh/config")).ok())
-        .unwrap_or_default();
+async fn ssh_aliases() -> Result<Vec<String>, String> {
+    let home = std::env::var_os("USERPROFILE").ok_or("找不到用户目录")?;
+    read_aliases(&std::path::PathBuf::from(home).join(".ssh/config"))
+}
+
+fn read_aliases(path: &std::path::Path) -> Result<Vec<String>, String> {
+    let cfg = match std::fs::read_to_string(path) {
+        Ok(config) => config,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e.to_string()),
+    };
     let mut aliases = Vec::new();
-    for line in cfg.lines() {
+    for line in cfg.trim_start_matches('\u{feff}').lines() {
         let mut words = line
             .split('#')
             .next()
             .unwrap_or_default()
             .split_whitespace();
         if words.next().is_some_and(|s| s.eq_ignore_ascii_case("Host")) {
-            aliases.extend(words.filter(|s| valid_host(s)));
+            aliases.extend(words.filter(|s| valid_host(s)).map(str::to_owned));
         }
     }
     aliases.sort_unstable();
     aliases.dedup();
+    Ok(aliases)
+}
+
+#[tauri::command]
+fn profiles(prefs: State<Preferences>) -> Value {
     let initial = std::env::args().skip(1).collect::<Vec<_>>();
     let host = initial
         .get(1)
         .filter(|h| initial[0] == "--host" && valid_host(h));
-    json!({"aliases":aliases,"host":host,"settings":*prefs.lock().unwrap(),"tray":tray::ready()})
+    json!({"host":host,"settings":*prefs.lock().unwrap(),"tray":tray::ready()})
 }
 async fn stream(
     host: &str,
@@ -336,6 +347,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             project::open_project,
             profiles,
+            ssh_aliases,
             connect,
             disconnect,
             history,
@@ -352,6 +364,25 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ssh_aliases_follow_config_edits() {
+        let path = std::env::temp_dir().join(format!("server-monitor-ssh-{}", std::process::id()));
+        std::fs::create_dir(&path).unwrap();
+        let config = path.join("config");
+        assert!(read_aliases(&config).unwrap().is_empty());
+        std::fs::write(
+            &config,
+            "\u{feff}Host lab lab2 # comment\r\nHost *\nhost lab",
+        )
+        .unwrap();
+        assert_eq!(read_aliases(&config).unwrap(), ["lab", "lab2"]);
+        std::fs::write(&config, "Host cloud\n  HostName server").unwrap();
+        assert_eq!(read_aliases(&config).unwrap(), ["cloud"]);
+        std::fs::remove_file(&config).unwrap();
+        assert!(read_aliases(&config).unwrap().is_empty());
+        std::fs::remove_dir(path).unwrap();
+    }
+
     #[test]
     fn gpu_rules_survive_preferences_reload() {
         let db = Connection::open_in_memory().unwrap();

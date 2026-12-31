@@ -30,7 +30,6 @@ type Config = {
 type State = Config & {
   appearance: "light" | "dark";
   live: Record<string, Live>;
-  aliases: string[];
   ready: boolean;
   notice: string;
   settings: Settings;
@@ -81,7 +80,6 @@ export const useMonitor = create<State>(() => ({
   appearance: "light",
   live: {},
   ready: false,
-  aliases: [],
   notice: "",
   settings: defaults,
   tray: false,
@@ -265,13 +263,11 @@ export async function init() {
       return;
     }
     const data = await invoke<{
-      aliases: string[];
       host: string | null;
       settings?: Settings;
       tray?: boolean;
     }>("profiles");
     set({
-      aliases: data.aliases,
       settings: { ...defaults, ...data.settings },
       tray: data.tray ?? true,
     });

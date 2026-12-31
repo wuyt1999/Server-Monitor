@@ -1,4 +1,5 @@
 import { useCallback, useState, useEffect, useRef } from "react";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import {
   Plus,
   Sun,
@@ -48,6 +49,43 @@ const status = {
   retry: "连接异常",
 };
 const intervals = [1, 2, 5, 10];
+function useSshAliases(enabled: boolean) {
+  const [aliases, setAliases] = useState<string[]>([]);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!enabled || !isTauri()) return;
+    let closed = false;
+    let pending = false;
+    async function refresh() {
+      if (pending || document.hidden) return;
+      pending = true;
+      try {
+        const next = await invoke<string[]>("ssh_aliases");
+        if (closed) return;
+        setAliases((prev) =>
+          prev.length === next.length && prev.every((a, i) => a === next[i])
+            ? prev
+            : next,
+        );
+        setFailed(false);
+      } catch {
+        if (!closed) setFailed(true);
+      } finally {
+        pending = false;
+      }
+    }
+    void refresh();
+    const timer = window.setInterval(refresh, 2000);
+    window.addEventListener("focus", refresh);
+    return () => {
+      closed = true;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [enabled]);
+  return { aliases, failed };
+}
+
 function Editor({
   old,
   close,
@@ -57,11 +95,11 @@ function Editor({
   close: () => void;
   removing?: boolean;
 }) {
-  const aliases = useMonitor((s) => s.aliases);
   const [name, setName] = useState(old?.label || "");
   const [dest, setDest] = useState(old?.host || "");
   const [interval, delay] = useState(old?.interval || 2);
   const [confirm, ask] = useState(removing);
+  const { aliases, failed } = useSshAliases(!confirm);
   const [error, fail] = useState("");
   const [busy, run] = useState(false);
   const changed = old && dest.trim() !== old.host;
@@ -116,6 +154,11 @@ function Editor({
                 <option value={a} key={a} />
               ))}
             </datalist>
+            {failed && (
+              <p className="warn" role="status">
+                暂时无法读取 .ssh/config，正在重试。仍可手动输入 SSH 地址。
+              </p>
+            )}
             <p className="help">
               复用 Windows OpenSSH 配置。请先在终端验证主机指纹，并配置密钥或
               ssh-agent 登录。
